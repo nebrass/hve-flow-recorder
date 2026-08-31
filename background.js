@@ -15,6 +15,8 @@ const EMPTY = {
   title: "",
   steps: [],
   pendingAnnotation: null,
+  maskTyped: false,
+  markerCount: 0,
 };
 
 async function getState() {
@@ -24,6 +26,16 @@ async function getState() {
 
 async function setState(session) {
   await api.storage.session.set({ session });
+}
+
+// Every state mutation runs through one promise chain: a step message and a
+// soft-navigation event can otherwise interleave their read-modify-write on
+// storage.session and silently drop a step.
+let mutationChain = Promise.resolve();
+function locked(fn) {
+  const run = mutationChain.then(fn, fn);
+  mutationChain = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 function setBadge(on) {
@@ -43,6 +55,7 @@ function schemaStep(raw, annotation) {
   }
   const hve = { t: Math.round(raw.hveT) };
   if (raw.note) hve.note = raw.note;
+  if (raw.typingMs) hve.typingMs = Math.round(raw.typingMs);
   if (annotation) {
     if (annotation.marker) hve.marker = annotation.marker;
     if (annotation.note) hve.note = hve.note
@@ -100,7 +113,8 @@ async function beginSession(tabId) {
     startUrl: described.url,
     steps,
   });
-  await api.tabs.sendMessage(tabId, { kind: "hve-arm", startEpoch });
+  await api.tabs.sendMessage(tabId, { kind: "hve-arm", startEpoch,
+                                      maskTyped: false });
   setBadge(true);
 }
 
@@ -108,7 +122,12 @@ async function stopSession() {
   const session = await getState();
   if (session.tabId !== null) {
     try {
-      await api.tabs.sendMessage(session.tabId, { kind: "hve-disarm" });
+      // The disarm reply carries any still-pending typed value: a
+      // fire-and-forget flush loses the race against the session closing.
+      const replies = await api.tabs.sendMessage(
+        session.tabId, { kind: "hve-disarm" });
+      const pending = replies && replies.pending;
+      if (pending) session.steps = [...session.steps, schemaStep(pending, null)];
     } catch { /* tab may be gone; the steps survive */ }
   }
   session.recording = false;
@@ -116,10 +135,40 @@ async function stopSession() {
   setBadge(false);
 }
 
+// An SPA route change is not a page load; upstream represents it as a
+// navigation assertedEvent on the step that triggered it (see
+// docs/research.md — @puppeteer/replay schema). Only a change with no
+// recent trigger becomes a standalone navigate step.
+function recordSoftNavigation(url) {
+  return locked(() => recordSoftNavigationLocked(url));
+}
+
+async function recordSoftNavigationLocked(url) {
+  const session = await getState();
+  if (!session.recording) return;
+  const t = Date.now() - session.startEpoch;
+  const steps = [...session.steps];
+  const last = steps[steps.length - 1];
+  if (last && last.type !== "navigate" && t - last.hve.t < 2500) {
+    const events = (last.assertedEvents || [])
+      .filter((event) => event.url !== url);
+    last.assertedEvents = [...events, { type: "navigation", url }];
+  } else {
+    steps.push({
+      type: "navigate",
+      url,
+      assertedEvents: [{ type: "navigation", url }],
+      hve: { t: Math.round(t) },
+    });
+  }
+  session.steps = steps;
+  await setState(session);
+}
+
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.kind) return false;
 
-  (async () => {
+  locked(async () => {
     const session = await getState();
 
     if (message.kind === "hve-step") {
@@ -140,7 +189,45 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({
         recording: Boolean(session.recording && mine),
         startEpoch: session.startEpoch,
+        maskTyped: session.maskTyped,
       });
+      return;
+    }
+
+    if (message.kind === "hve-steps") {
+      sendResponse({
+        steps: session.steps.map((step, index) => ({
+          index,
+          type: step.type,
+          t: step.hve ? step.hve.t : 0,
+          label: step.url
+            || (step.selectors && String(step.selectors[0][0]).slice(0, 60))
+            || step.key || "",
+          note: (step.hve && step.hve.note) || "",
+          marker: (step.hve && step.hve.marker) || "",
+        })),
+      });
+      return;
+    }
+
+    if (message.kind === "hve-delete") {
+      session.steps = session.steps
+        .filter((_step, index) => index !== message.index);
+      await setState(session);
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (message.kind === "hve-set-mask") {
+      session.maskTyped = Boolean(message.maskTyped);
+      await setState(session);
+      if (session.recording && session.tabId !== null) {
+        try {
+          await api.tabs.sendMessage(session.tabId,
+            { kind: "hve-mask", maskTyped: session.maskTyped });
+        } catch { /* next page load picks it up from hve-status */ }
+      }
+      sendResponse({ ok: true, maskTyped: session.maskTyped });
       return;
     }
 
@@ -195,12 +282,12 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     sendResponse({ ok: false });
-  })();
+  });
 
   return true; // async sendResponse
 });
 
-api.webNavigation.onCommitted.addListener(async (details) => {
+api.webNavigation.onCommitted.addListener((details) => locked(async () => {
   if (details.frameId !== 0) return;
   const session = await getState();
   if (!session.recording || details.tabId !== session.tabId) return;
@@ -214,4 +301,28 @@ api.webNavigation.onCommitted.addListener(async (details) => {
     hve: { t: Math.round(t) },
   }];
   await setState(session);
+}));
+
+api.webNavigation.onHistoryStateUpdated.addListener((details) => {
+  if (details.frameId === 0) recordSoftNavigation(details.url);
 });
+api.webNavigation.onReferenceFragmentUpdated.addListener((details) => {
+  if (details.frameId === 0) recordSoftNavigation(details.url);
+});
+
+api.commands.onCommand.addListener((command) => locked(async () => {
+  const session = await getState();
+  if (!session.recording || session.tabId === null) return;
+  if (command === "record-hover") {
+    try {
+      await api.tabs.sendMessage(session.tabId, { kind: "hve-hover" });
+    } catch { /* page not reachable; nothing to record */ }
+  } else if (command === "add-marker") {
+    session.markerCount += 1;
+    session.pendingAnnotation = {
+      ...(session.pendingAnnotation || {}),
+      marker: `marker-${session.markerCount}`,
+    };
+    await setState(session);
+  }
+}));
