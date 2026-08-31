@@ -148,6 +148,10 @@
     clearTimeout(scrollTimers.get(key));
     scrollTimers.set(key, setTimeout(() => {
       scrollTimers.delete(key);
+      // A pending typed value predates this scroll; emit it first so the
+      // step list stays chronological (first-recording lesson: type → scroll
+      // → click appended the change after the scroll, out of order).
+      flushChange();
       if (isPage) {
         send({ type: "scroll", x: Math.round(window.scrollX),
                y: Math.round(window.scrollY) });

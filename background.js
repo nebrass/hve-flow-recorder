@@ -179,10 +179,17 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (message.kind === "hve-export") {
       // The popup owns the actual file save (a blob download works in every
-      // browser; downloads.download with a data: URL does not).
+      // browser; downloads.download with a data: URL does not). Steps are
+      // stable-sorted by recorded time on the way out: debounced scrolls and
+      // deferred change flushes can arrive out of order, and the export is
+      // the one place chronology can be restored for every capture path.
+      const ordered = session.steps
+        .map((step, index) => ({ step, index }))
+        .sort((a, b) => (a.step.hve.t - b.step.hve.t) || (a.index - b.index))
+        .map((entry) => entry.step);
       sendResponse({
         title: session.title || message.slug || "recorded-flow",
-        steps: session.steps,
+        steps: ordered,
       });
       return;
     }
