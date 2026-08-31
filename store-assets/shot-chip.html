@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<!-- Store-screenshot driver: a generic demo page with the REAL recording chip
+     (real content.js, armed through a stubbed runtime). Regenerate shots per
+     STORE.md; never shipped in the extension zip. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>shot-chip</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body { font: 14px/1.5 system-ui, sans-serif; background: #f3f4f8; color: #1b1b1f; }
+    .top { background: #fff; border-bottom: 1px solid #e3e3e8; padding: 14px 28px;
+      display: flex; align-items: center; gap: 14px; }
+    .logo { width: 26px; height: 26px; border-radius: 7px; background: #2b5fd9; }
+    .top b { font-size: 15px; }
+    .top nav { margin-left: 28px; color: #71717a; display: flex; gap: 22px; }
+    .top nav .on { color: #1b1b1f; font-weight: 600; }
+    main { max-width: 1080px; margin: 34px auto; padding: 0 24px; }
+    h1 { font-size: 21px; margin-bottom: 6px; }
+    .sub { color: #71717a; margin-bottom: 24px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 16px; }
+    .card { background: #fff; border: 1px solid #e6e6ec; border-radius: 12px; padding: 18px; }
+    .kpi { font-size: 26px; font-weight: 700; margin-top: 4px; }
+    .kpi small { font-size: 12px; color: #1a7f37; font-weight: 600; margin-left: 8px; }
+    .muted { color: #71717a; font-size: 12.5px; }
+    .wide { grid-column: 1 / -1; }
+    .bars { display: flex; align-items: flex-end; gap: 14px; height: 170px; padding-top: 18px; }
+    .bar { flex: 1; background: linear-gradient(#5b8bf0, #2b5fd9); border-radius: 6px 6px 0 0; }
+    .bar.dim { background: #dfe4f2; }
+    .legend { display: flex; gap: 14px; margin-top: 12px; color: #71717a; font-size: 12px; }
+    .dotb { display: inline-block; width: 9px; height: 9px; border-radius: 3px;
+      background: #2b5fd9; margin-right: 5px; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="logo"></div><b>Acme Analytics</b>
+    <nav><span class="on">Overview</span><span>Reports</span><span>Segments</span><span>Settings</span></nav>
+  </div>
+  <main>
+    <h1>Quarterly overview</h1>
+    <div class="sub">Sales performance — Q3, all regions</div>
+    <div class="grid">
+      <div class="card"><div class="muted">Revenue</div><div class="kpi">$1.84M <small>+12.4%</small></div></div>
+      <div class="card"><div class="muted">Active accounts</div><div class="kpi">4,982 <small>+3.1%</small></div></div>
+      <div class="card"><div class="muted">Win rate</div><div class="kpi">31.7% <small>+1.9%</small></div></div>
+      <div class="card wide">
+        <div class="muted">Monthly revenue by region</div>
+        <div class="bars">
+          <div class="bar dim" style="height:42%"></div><div class="bar dim" style="height:56%"></div>
+          <div class="bar" style="height:64%"></div><div class="bar dim" style="height:49%"></div>
+          <div class="bar" style="height:78%"></div><div class="bar dim" style="height:61%"></div>
+          <div class="bar" style="height:92%"></div><div class="bar dim" style="height:70%"></div>
+        </div>
+        <div class="legend"><span><span class="dotb"></span>North</span><span><span class="dotb" style="background:#dfe4f2"></span>Other regions</span></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    globalThis.browser = {
+      runtime: {
+        lastError: null,
+        sendMessage(message, callback) { if (callback) callback({}); },
+        onMessage: { addListener(fn) { window.__hveListener = fn; } },
+      },
+      tabs: { query: async () => [] },
+    };
+  </script>
+  <script src="../shim.js"></script>
+  <script src="../vendor/hve-vendor.js"></script>
+  <script src="../selectors.js"></script>
+  <script src="../content.js"></script>
+  <script>
+    window.__hveListener(
+      { kind: "hve-arm", startEpoch: Date.now() - 83000, maskTyped: false,
+        rhythmOff: false, count: 12 },
+      {}, () => {});
+  </script>
+</body>
+</html>

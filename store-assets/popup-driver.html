@@ -1,0 +1,89 @@
+<!-- Store-screenshot driver: real popup.html/js/css against a stubbed runtime. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="../popup.css">
+</head>
+<body>
+  <header>
+    <span class="dot" id="dot"></span>
+    <span id="status">Idle</span>
+  </header>
+
+  <div id="warning" class="warning" hidden></div>
+
+  <section>
+    <button id="start">Start recording this tab</button>
+    <button id="pause" hidden>Pause</button>
+    <button id="stop" hidden>Stop recording</button>
+  </section>
+
+  <section id="annotate" hidden>
+    <label>Marker for the next action
+      <input id="marker" placeholder="e.g. drill-start" spellcheck="false">
+    </label>
+    <label>Note for the next action
+      <input id="note" placeholder="e.g. open the region tile" spellcheck="false">
+    </label>
+    <button id="attach">Attach to next action</button>
+    <label class="check"><input type="checkbox" id="mask">
+      Mask all typed text (values export empty)</label>
+    <label class="check"><input type="checkbox" id="rhythm">
+      Skip typing-rhythm capture (keystroke timing is a biometric)</label>
+    <p class="hint">Shortcuts: <code>Alt+Shift+H</code> records a hover on the
+      element under the pointer; <code>Alt+Shift+M</code> arms an
+      auto-numbered marker.</p>
+  </section>
+
+  <section id="stepsBox" hidden>
+    <details>
+      <summary id="stepsSummary">Steps</summary>
+      <ol id="stepsList"></ol>
+    </details>
+  </section>
+
+  <section id="save" hidden>
+    <label>Recording name
+      <input id="slug" placeholder="drill-to-details" spellcheck="false">
+    </label>
+    <button id="download">Download JSON</button>
+    <p class="hint">Drop the file into your project's <code>recordings/</code>,
+      then validate it: <code>python3 scripts/replay_flow.py plan
+      --recording recordings/&lt;name&gt;.json</code></p>
+  </section>
+
+  <footer>
+    Secret fields are never exported: password inputs are recorded with an
+    empty value. Record after signing in.
+  </footer>
+
+  <script>
+    globalThis.browser = {
+      runtime: {
+        lastError: null,
+        sendMessage(message, callback) {
+          const replies = {
+            "hve-state": { recording: true, paused: false, warning: "",
+                           stepCount: 12, tabCount: 2, tabId: 1, title: "drill-to-details" },
+            "hve-steps": { steps: [
+              { index: 0, type: "setViewport", t: 0, label: "1920x1080", note: "", marker: "" },
+              { index: 1, type: "navigate", t: 0, label: "https://app.example.com/reports", note: "", marker: "" },
+              { index: 2, type: "click", t: 4200, label: "aria/Sales by Region", note: "", marker: "drill-start" },
+              { index: 3, type: "change", t: 9400, label: "aria/Region filter", note: "", marker: "" },
+              { index: 4, type: "scroll", t: 11800, label: "", note: "", marker: "" },
+              { index: 5, type: "hve-drag", t: 15200, label: "aria/Year slicer", note: "", marker: "" },
+              { index: 6, type: "click", t: 19600, label: "aria/Drill through", note: "", marker: "" },
+              { index: 7, type: "hve-wheel", t: 24100, label: "aria/Report canvas", note: "", marker: "" },
+            ] },
+          };
+          if (callback) callback(replies[message.kind] || { ok: true });
+        },
+      },
+      tabs: { query: async () => [{ id: 1, url: "https://app.example.com/reports" }] },
+    };
+  </script>
+  <script src="../shim.js"></script>
+  <script src="../popup.js"></script>
+</body>
+</html>

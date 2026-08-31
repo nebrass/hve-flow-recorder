@@ -52,8 +52,12 @@ checkboxes accordingly.)
 ## Listing assets
 
 - Icon 128 px: packaged (`icons/icon128.png`).
-- Screenshots (1280×800): popup mid-recording with the step list; the on-page chip over
-  `test/harness.html`; the onboarding page.
+- Screenshots (1280×800, 24-bit no-alpha, ready to upload): `store-assets/01-recording-chip.png`,
+  `02-popup-controls.png`, `03-step-editor.png`, `04-onboarding.png`. Regenerate after UI
+  changes: render each `store-assets/shot-*.html` (and `onboarding.html`) with
+  `chrome-headless-shell --headless --hide-scrollbars --allow-file-access-from-files
+  --window-size=1280,800 --screenshot=<out>.png <file-url>` — the shot pages drive the real
+  popup/chip code against a stubbed runtime.
 - Category: Developer Tools. Support URL: the GitHub repo.
 
 ## Certification / reviewer test notes (Edge asks explicitly; helps Chrome too)
