@@ -43,9 +43,15 @@ each store's *listing* description field, not the manifest.
 **Remote code**: No. All code is packaged; the two vendored MIT libraries are bundled at build
 time. No CDN scripts, no eval.
 
-**Data usage**: does not collect, sell, or transmit any user data. All processing is local;
-recordings exist only as the file the user downloads. (Certify the "no data collected"
-checkboxes accordingly.)
+**Data usage (Chrome's collection categories)**: tick exactly **User activity** (clicks,
+scrolls, key presses — the single purpose), **Web history** (recorded tabs' URLs/times become
+navigate steps), and **Website content** (selectors and typed values enter the export). Leave
+Authentication information unticked — password fields export empty by design — along with PII,
+health, financial, communications, and location. Then check all three certifications; each is
+true: nothing is sold or transferred (no network code — the data exists only as the file the
+user downloads for themselves), use matches the single purpose, nothing touches
+creditworthiness. Declaring the categories a recorder obviously records is what keeps the
+disclosure consistent under manual review; PRIVACY.md carries the local-only explanation.
 
 **Privacy policy URL**: https://github.com/nebrass/hve-flow-recorder/blob/main/PRIVACY.md
 
