@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <span class="dot" id="dot"></span>
+    <span id="status">Idle</span>
+  </header>
+
+  <section>
+    <button id="start">Start recording this tab</button>
+    <button id="stop" hidden>Stop recording</button>
+  </section>
+
+  <section id="annotate" hidden>
+    <label>Marker for the next action
+      <input id="marker" placeholder="e.g. drill-start" spellcheck="false">
+    </label>
+    <label>Note for the next action
+      <input id="note" placeholder="e.g. open the region tile" spellcheck="false">
+    </label>
+    <button id="attach">Attach to next action</button>
+  </section>
+
+  <section id="save" hidden>
+    <label>Recording name
+      <input id="slug" placeholder="drill-to-details" spellcheck="false">
+    </label>
+    <button id="download">Download JSON</button>
+    <p class="hint">Drop the file into your project's <code>recordings/</code>,
+      then validate it: <code>python3 scripts/replay_flow.py plan
+      --recording recordings/&lt;name&gt;.json</code></p>
+  </section>
+
+  <footer>
+    Secret fields are never exported: password inputs are recorded with an
+    empty value. Record after signing in.
+  </footer>
+
+  <script src="shim.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Flow Recorder Harness</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; }
+    section { border: 1px solid #ddd; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    button { padding: 8px 14px; margin-right: 8px; }
+    #log { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; background: #f4f4f6; padding: 10px; border-radius: 8px; min-height: 40px; }
+    .tall { height: 900px; background: linear-gradient(#fff, #e8ecf5); border-radius: 8px; display: grid; place-items: end center; padding-bottom: 12px; }
+    iframe { width: 100%; height: 140px; border: 1px solid #ccc; border-radius: 8px; }
+    .ok { color: #1a7f37; } .bad { color: #c0392b; }
+  </style>
+</head>
+<body>
+  <h1>Flow Recorder Harness</h1>
+  <p>Start the extension on this page, perform the numbered actions in order,
+     stop, download, then validate the export with
+     <code>replay_flow.py plan</code>. The self-test at the bottom checks the
+     selector engine without recording anything.</p>
+
+  <section>
+    <h2>1 — Clicks</h2>
+    <button aria-label="Open dashboard" onclick="log('clicked: Open dashboard')">Open dashboard</button>
+    <button onclick="log('clicked: Sales by Region')">Sales by Region</button>
+    <button ondblclick="log('double-clicked: Zoom tile')" onclick="void 0">Zoom tile (double-click me)</button>
+  </section>
+
+  <section>
+    <h2>2 — Typing</h2>
+    <label>Region filter <input id="region" placeholder="type north, then Tab"></label>
+    <label>Password (must export empty) <input type="password" id="pw" placeholder="type anything"></label>
+    <label>Country
+      <select id="country" onchange="log('selected: ' + this.value)">
+        <option value="">—</option><option>Tunisia</option><option>France</option>
+      </select>
+    </label>
+  </section>
+
+  <section>
+    <h2>3 — Scroll the tall panel, then the page</h2>
+    <div class="tall" style="overflow:auto" id="panel"><div class="tall">bottom of panel</div></div>
+  </section>
+
+  <section>
+    <h2>4 — Same-origin iframe</h2>
+    <iframe srcdoc="&lt;button style='font-size:15px;padding:8px' aria-label='Inner action' onclick='parent.postMessage(&quot;inner-clicked&quot;,&quot;*&quot;)'&gt;Inner action&lt;/button&gt;"></iframe>
+  </section>
+
+  <section>
+    <h2>Event log</h2>
+    <div id="log"></div>
+  </section>
+
+  <section>
+    <h2>Selector self-test</h2>
+    <button id="selftest">Run self-test</button>
+    <div id="results"></div>
+  </section>
+
+  <script src="../selectors.js"></script>
+  <script>
+    function log(line) {
+      document.getElementById("log").textContent += line + "\n";
+    }
+    window.addEventListener("message", (e) => log("iframe: " + e.data));
+
+    document.getElementById("selftest").addEventListener("click", () => {
+      const out = [];
+      const assert = (name, cond, detail) =>
+        out.push(`<div class="${cond ? "ok" : "bad"}">${cond ? "PASS" : "FAIL"} — ${name}${cond ? "" : ": " + detail}</div>`);
+
+      const dash = document.querySelector('[aria-label="Open dashboard"]');
+      const groups = HveSelectors.selectorsFor(dash);
+      assert("aria selector leads for a labeled button",
+        groups[0] && groups[0][0] === "aria/Open dashboard",
+        JSON.stringify(groups));
+
+      const region = document.getElementById("region");
+      const css = HveSelectors.cssSelector(region);
+      assert("stable id wins for #region", css === "#region", css);
+      assert("aria name comes from the label",
+        HveSelectors.accessibleName(region) === "Region filter type north, then Tab"
+          || HveSelectors.accessibleName(region).startsWith("Region filter"),
+        HveSelectors.accessibleName(region));
+
+      const sales = [...document.querySelectorAll("button")]
+        .find((b) => b.textContent.trim() === "Sales by Region");
+      const salesGroups = HveSelectors.selectorsFor(sales);
+      assert("text-labeled button earns an aria selector",
+        salesGroups.some((g) => g[0] === "aria/Sales by Region"),
+        JSON.stringify(salesGroups));
+
+      const xp = HveSelectors.xpathSelector(dash);
+      assert("xpath resolves back to the same element",
+        document.evaluate(xp.replace("xpath//", ""), document, null,
+          XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue === dash,
+        xp);
+
+      assert("every group is a non-empty array of strings",
+        groups.every((g) => Array.isArray(g) && g.length && typeof g[0] === "string"),
+        JSON.stringify(groups));
+
+      document.getElementById("results").innerHTML = out.join("");
+    });
+  </script>
+</body>
+</html>
