@@ -2,7 +2,10 @@ name: lint-and-package
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
+permissions:
+  contents: write
 jobs:
   lint-and-package:
     runs-on: ubuntu-latest
@@ -13,9 +16,19 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run vendor && git diff --exit-code vendor/hve-vendor.js
-      - run: npx web-ext lint --source-dir . --ignore-files "node_modules/**" "test/**" "docs/**" "vendor/entry.mjs" "package*.json" "package.sh" ".github/**"
+      - run: npx web-ext lint --source-dir . --ignore-files "node_modules/**" "test/**" "docs/**" "vendor/entry.mjs" "package*.json" "package.sh" ".github/**" "PRIVACY.md" "STORE.md" "README.md"
       - run: bash package.sh
       - uses: actions/upload-artifact@v4
         with:
           name: hve-flow-recorder
           path: web-ext-artifacts/*.zip
+      # A version tag turns the same zip into a GitHub release — the
+      # store-uploadable artifact, downloadable without cloning.
+      - name: Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" web-ext-artifacts/*.zip \
+            --title "HVE Flow Recorder ${GITHUB_REF_NAME}" \
+            --notes "Store-uploadable zip for Chrome, Edge, and Firefox (AMO). Load-unpacked users can also just clone the repo. See STORE.md for the submission checklist and PRIVACY.md for the policy."

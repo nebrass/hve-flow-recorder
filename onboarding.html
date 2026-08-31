@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HVE Flow Recorder — getting started</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font: 15px/1.55 system-ui, sans-serif;
+      max-width: 680px; margin: 48px auto; padding: 0 20px;
+      color: #1b1b1f; background: #fafafa;
+    }
+    h1 { font-size: 22px; display: flex; align-items: center; gap: 10px; }
+    h1 img { width: 32px; height: 32px; }
+    h2 { font-size: 16px; margin-top: 28px; }
+    ol li, ul li { margin: 6px 0; }
+    code {
+      font-family: ui-monospace, monospace; font-size: 13px;
+      background: #ececf1; padding: 1px 5px; border-radius: 4px;
+    }
+    .card {
+      border: 1px solid #ddd; border-radius: 10px;
+      padding: 14px 16px; margin: 14px 0; background: #fff;
+    }
+    .chip-demo {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: #1b1b1f; color: #fafafa; border-radius: 10px;
+      padding: 7px 10px; font-size: 12px; font-weight: 600;
+    }
+    .chip-demo .dot { width: 9px; height: 9px; border-radius: 50%; background: #e74c3c; }
+    kbd {
+      font: 600 12px ui-monospace, monospace; background: #ececf1;
+      border: 1px solid #c9c9d0; border-bottom-width: 2px;
+      border-radius: 5px; padding: 1px 6px;
+    }
+    a { color: #2b5fd9; }
+    @media (prefers-color-scheme: dark) {
+      body { color: #ececf1; background: #1b1b1f; }
+      .card { background: #222228; border-color: #38383f; }
+      code, kbd { background: #2c2c33; color: #d5d5dd; border-color: #45454d; }
+      a { color: #7ea2f0; }
+    }
+  </style>
+</head>
+<body>
+  <h1><img src="icons/icon48.png" alt=""> HVE Flow Recorder</h1>
+  <p>Record a browsing flow — clicks, typing, scrolls, navigations — with real timing, and
+  download it as DevTools-Recorder-compatible JSON for replay by the
+  <a href="https://github.com/nebrass/hve-video-director">hve-video-director</a> capture
+  pipeline.</p>
+
+  <h2>How a recording works</h2>
+  <div class="card"><ol>
+    <li>Open the app you want to film and <strong>sign in first</strong> — so no credential
+      ever enters the export.</li>
+    <li>Click the toolbar icon → <strong>Start recording this tab</strong>.</li>
+    <li>Perform the flow deliberately. While recording, every armed tab shows the chip:
+      <span class="chip-demo"><span class="dot"></span> Recording — 12 steps</span>
+      — you always know capture is live, and Pause / Stop are right on it.</li>
+    <li><strong>Stop</strong>, review the step list in the popup (delete stray steps,
+      rename markers), name the recording, <strong>Download JSON</strong>.</li>
+    <li>Drop the file into your video project's <code>recordings/</code> and validate:
+      <code>python3 scripts/replay_flow.py plan --recording recordings/&lt;name&gt;.json</code></li>
+  </ol></div>
+
+  <h2>Shortcuts</h2>
+  <ul>
+    <li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> — record a hover on the element under
+      the pointer.</li>
+    <li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> — arm an auto-numbered marker for the
+      next action.</li>
+    <li>The chip's ✎ and ⚑ buttons attach a note or a named marker without opening the
+      popup.</li>
+  </ul>
+
+  <h2>Everything stays on this device</h2>
+  <div class="card"><ul>
+    <li>The extension contains <strong>no network code</strong> — nothing is collected or
+      transmitted; the only output is the file you download.</li>
+    <li>Password fields always export with an <strong>empty value</strong>; regions marked
+      <code>data-hve-mask</code> too; a popup toggle masks all typed text.</li>
+    <li>Typing rhythm is stored as quantized intervals (keystroke timing is a biometric),
+      and can be disabled entirely.</li>
+    <li>In-progress steps live in session storage and are gone when the browser closes.</li>
+  </ul>
+  <p>Full policy: <a href="https://github.com/nebrass/hve-flow-recorder/blob/main/PRIVACY.md">PRIVACY.md</a></p></div>
+
+  <p>Questions or issues:
+    <a href="https://github.com/nebrass/hve-flow-recorder">github.com/nebrass/hve-flow-recorder</a></p>
+</body>
+</html>

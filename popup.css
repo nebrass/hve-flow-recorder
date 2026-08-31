@@ -23,8 +23,28 @@ header {
   background: #c0392b;
   animation: pulse 1.2s ease-in-out infinite;
 }
+.dot.paused {
+  background: #f1c40f;
+}
 @keyframes pulse {
   50% { opacity: 0.35; }
+}
+.warning {
+  background: #fdf0e7;
+  border: 1px solid #e67e22;
+  color: #8a4b12;
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+#pause { background: #f1c40f; color: #4a3a00; margin-bottom: 6px; }
+#pause:hover { background: #dcb010; }
+#stepsList .icon { flex: none; }
+#stepsList .mark input {
+  width: 90px;
+  font-size: 11px;
+  padding: 1px 4px;
 }
 section { margin-bottom: 12px; }
 label {
@@ -111,4 +131,22 @@ code {
 footer {
   border-top: 1px solid #e3e3e8;
   padding-top: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  body { background: #1b1b1f; color: #ececf1; }
+  label, #stepsList .label { color: #b9b9c2; }
+  input {
+    background: #26262c;
+    border-color: #45454d;
+    color: #ececf1;
+  }
+  #attach, #download { background: #45454d; }
+  #attach:hover, #download:hover { background: #55555e; }
+  code { background: #2c2c33; color: #d5d5dd; }
+  .hint, footer { color: #8f8f98; }
+  footer { border-top-color: #33333a; }
+  .warning { background: #33230f; border-color: #b96a1b; color: #f0b073; }
+  #stepsList button { background: #33333a; color: #f0a8a0; }
+  #stepsList button:hover { background: #4a2c28; }
 }

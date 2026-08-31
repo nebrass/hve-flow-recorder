@@ -20,7 +20,31 @@ const EMPTY = {
   maskTyped: false,
   rhythmOff: false,
   markerCount: 0,
+  paused: false,
+  warning: "",
 };
+
+const CONTENT_FILES = ["vendor/hve-vendor.js", "shim.js", "selectors.js", "content.js"];
+
+function armOptions(session) {
+  return {
+    kind: "hve-arm",
+    startEpoch: session.startEpoch,
+    maskTyped: session.maskTyped,
+    rhythmOff: session.rhythmOff,
+    count: session.steps.length,
+  };
+}
+
+async function pushCount(session) {
+  for (const tabId of session.trackedTabs) {
+    try {
+      await api.tabs.sendMessage(tabId,
+        { kind: "hve-count", n: session.steps.length, paused: session.paused },
+        { frameId: 0 });
+    } catch { /* tab busy or navigating; the next step syncs it */ }
+  }
+}
 
 async function getState() {
   const stored = await api.storage.session.get("session");
@@ -41,9 +65,11 @@ function locked(fn) {
   return run;
 }
 
-function setBadge(on) {
-  api.action.setBadgeText({ text: on ? "REC" : "" });
-  if (on) api.action.setBadgeBackgroundColor({ color: "#c0392b" });
+function setBadge(mode) {
+  const text = { rec: "REC", paused: "II", warn: "!" }[mode] || "";
+  api.action.setBadgeText({ text });
+  const color = { rec: "#c0392b", paused: "#f1c40f", warn: "#e67e22" }[mode];
+  if (color) api.action.setBadgeBackgroundColor({ color });
 }
 
 function schemaStep(raw, annotation, targetUrl) {
@@ -124,9 +150,10 @@ async function beginSession(tabId) {
     startUrl: described.url,
     steps,
   });
-  await api.tabs.sendMessage(tabId, { kind: "hve-arm", startEpoch,
-                                      maskTyped: false, rhythmOff: false });
-  setBadge(true);
+  const session = await getState();
+  await api.tabs.sendMessage(tabId, armOptions(session));
+  api.alarms.create("hve-heartbeat", { periodInMinutes: 0.5 });
+  setBadge("rec");
 }
 
 async function stopSession() {
@@ -146,8 +173,40 @@ async function stopSession() {
     } catch { /* tab may be gone; the steps survive */ }
   }
   session.recording = false;
+  session.paused = false;
   await setState(session);
-  setBadge(false);
+  api.alarms.clear("hve-heartbeat");
+  setBadge("");
+}
+
+// Dormancy is silent data loss: an extension reload leaves already-open pages
+// with dead content scripts. Every 30s, ping each tracked tab; on silence,
+// re-inject the capture files (they self-arm through hve-status) and surface
+// a warning until a full round answers.
+async function heartbeat() {
+  const session = await getState();
+  if (!session.recording) return;
+  let failures = [];
+  for (const tabId of session.trackedTabs) {
+    let alive = false;
+    try {
+      const reply = await api.tabs.sendMessage(
+        tabId, { kind: "hve-ping" }, { frameId: 0 });
+      alive = Boolean(reply && reply.alive);
+    } catch { /* no listener — dead script or unreachable page */ }
+    if (alive) continue;
+    try {
+      await api.scripting.executeScript(
+        { target: { tabId, allFrames: true }, files: CONTENT_FILES });
+      failures.push(`tab ${tabId}: capture re-injected after going silent`);
+    } catch {
+      failures.push(`tab ${tabId}: unreachable — steps there are not being captured`);
+    }
+  }
+  const fresh = await getState();
+  fresh.warning = failures.join("; ");
+  await setState(fresh);
+  setBadge(failures.length ? "warn" : (fresh.paused ? "paused" : "rec"));
 }
 
 // An SPA route change is not a page load; upstream represents it as a
@@ -199,16 +258,43 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       session.steps = [...mergeDoubleClick(session.steps, step), step];
       await setState(session);
       sendResponse({ ok: true });
+      pushCount(session);
+      return;
+    }
+
+    if (message.kind === "hve-pause" || message.kind === "hve-resume") {
+      session.paused = message.kind === "hve-pause";
+      await setState(session);
+      for (const tabId of session.trackedTabs) {
+        try {
+          await api.tabs.sendMessage(tabId,
+            session.paused ? { kind: "hve-pause" } : armOptions(session));
+        } catch { /* the page picks state up from hve-status on load */ }
+      }
+      setBadge(session.paused ? "paused" : "rec");
+      sendResponse({ ok: true, paused: session.paused });
+      return;
+    }
+
+    if (message.kind === "hve-rename-marker") {
+      const steps = session.steps.map((step, index) =>
+        index === message.index && step.hve
+          ? { ...step, hve: { ...step.hve, marker: String(message.marker) } }
+          : step);
+      session.steps = steps;
+      await setState(session);
+      sendResponse({ ok: true });
       return;
     }
 
     if (message.kind === "hve-status") {
       const mine = sender.tab && session.trackedTabs.includes(sender.tab.id);
       sendResponse({
-        recording: Boolean(session.recording && mine),
+        recording: Boolean(session.recording && !session.paused && mine),
         startEpoch: session.startEpoch,
         maskTyped: session.maskTyped,
         rhythmOff: session.rhythmOff,
+        count: session.steps.length,
       });
       return;
     }
@@ -270,7 +356,10 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.kind === "hve-state") {
       sendResponse({
         recording: session.recording,
+        paused: session.paused,
+        warning: session.warning,
         stepCount: session.steps.length,
+        tabCount: session.trackedTabs.length,
         tabId: session.tabId,
         title: session.title,
       });
@@ -380,6 +469,16 @@ api.tabs.onRemoved.addListener((tabId) => locked(async () => {
   session.trackedTabs = session.trackedTabs.filter((id) => id !== tabId);
   await setState(session);
 }));
+
+api.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "hve-heartbeat") locked(heartbeat);
+});
+
+api.runtime.onInstalled.addListener((details) => {
+  if (details.reason === "install") {
+    api.tabs.create({ url: api.runtime.getURL("onboarding.html") });
+  }
+});
 
 api.webNavigation.onHistoryStateUpdated.addListener((details) => {
   if (details.frameId === 0) recordSoftNavigation(details.url);

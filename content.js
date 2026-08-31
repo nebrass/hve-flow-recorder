@@ -24,6 +24,100 @@
   const DRAG_MIN_PX = 12;
   const WHEEL_BURST_GAP_MS = 300;
 
+  // ── on-page recording chip ────────────────────────────────────────────
+  // The disclosure surface: every armed tab shows that capture is live,
+  // that it stays local, and carries the controls (top frame only). Its own
+  // events are filtered out of the recording, and the extension never runs
+  // during the pipeline's filmed replay, so it can never appear in footage.
+  let chipHost = null;
+
+  const CHIP_CSS = `
+    .wrap { all: initial; font: 12px/1.4 system-ui, sans-serif; }
+    .chip { display: flex; align-items: center; gap: 8px;
+      background: #1b1b1f; color: #fafafa; border-radius: 10px;
+      padding: 7px 10px; box-shadow: 0 4px 18px rgba(0,0,0,.35);
+      border: 1px solid rgba(255,255,255,.12); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #e74c3c;
+      animation: hvepulse 1.2s ease-in-out infinite; }
+    .dot.paused { background: #f1c40f; animation: none; }
+    @keyframes hvepulse { 50% { opacity: .35; } }
+    .label { font-weight: 600; white-space: nowrap; }
+    button { all: initial; font: 600 11px/1 system-ui, sans-serif;
+      color: #fafafa; background: rgba(255,255,255,.14); border-radius: 6px;
+      padding: 5px 8px; cursor: pointer; }
+    button:hover { background: rgba(255,255,255,.26); }
+    button.stop { background: #c0392b; }
+    button.stop:hover { background: #a53125; }
+    .sub { margin-top: 4px; text-align: right; color: #9a9aa2;
+      font-size: 10.5px; text-shadow: 0 1px 2px rgba(0,0,0,.4); }
+  `;
+
+  function chipButton(root, cls, text, title, onClick) {
+    const btn = root.querySelector(`.${cls}`);
+    btn.textContent = text;
+    btn.title = title;
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onClick();
+    });
+    return btn;
+  }
+
+  function ensureChip() {
+    if (window !== window.top) return;
+    if (chipHost && chipHost.isConnected) return;
+    chipHost = document.createElement("div");
+    chipHost.style.cssText =
+      "all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;";
+    const root = chipHost.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${CHIP_CSS}</style>
+      <div class="wrap"><div class="chip">
+        <span class="dot"></span><span class="label"></span>
+        <button class="note"></button>
+        <button class="marker"></button>
+        <button class="pause"></button>
+        <button class="stop"></button>
+      </div>
+      <div class="sub">stays on this device — under your control</div></div>`;
+    chipButton(root, "note", "✎", "Attach a note to the next action", () => {
+      const note = window.prompt("Note for the next action:");
+      if (note) ext.runtime.sendMessage({ kind: "hve-annotate", note });
+    });
+    chipButton(root, "marker", "⚑", "Attach a marker to the next action", () => {
+      const marker = window.prompt("Marker name for the next action:", "marker");
+      if (marker) ext.runtime.sendMessage({ kind: "hve-annotate", marker });
+    });
+    chipButton(root, "pause", "Pause", "Pause or resume capture", () => {
+      const paused = root.querySelector(".dot").classList.contains("paused");
+      ext.runtime.sendMessage({ kind: paused ? "hve-resume" : "hve-pause" });
+    });
+    chipButton(root, "stop", "Stop", "Stop recording", () => {
+      ext.runtime.sendMessage({ kind: "hve-stop" });
+    });
+    (document.body || document.documentElement).appendChild(chipHost);
+  }
+
+  function updateChip(mode, count) {
+    if (window !== window.top) return;
+    if (mode === "off") {
+      if (chipHost) chipHost.remove();
+      chipHost = null;
+      return;
+    }
+    ensureChip();
+    const root = chipHost.shadowRoot;
+    const paused = mode === "paused";
+    root.querySelector(".dot").classList.toggle("paused", paused);
+    root.querySelector(".label").textContent =
+      `${paused ? "Paused" : "Recording"} — ${count} step${count === 1 ? "" : "s"}`;
+    root.querySelector(".pause").textContent = paused ? "Resume" : "Pause";
+  }
+
+  function isChipEvent(event) {
+    return Boolean(chipHost && event.composedPath
+      && event.composedPath().includes(chipHost));
+  }
+
   const SCROLL_SETTLE_MS = 400;   // quiet time that ends a scroll journey
   const SCROLL_WAYPOINT_MS = 900; // long journeys emit intermediate positions
 
@@ -156,7 +250,7 @@
 
   // ── event handlers ────────────────────────────────────────────────────
   function onPointer(event, type) {
-    if (!armed || !event.isTrusted) return;
+    if (!armed || !event.isTrusted || isChipEvent(event)) return;
     if (Date.now() < suppressClickUntil) return; // phantom click after a drag
     const raw = event.composedPath ? event.composedPath()[0] : event.target;
     const target = interactiveTarget(raw);
@@ -242,7 +336,7 @@
   }
 
   function onWheel(event) {
-    if (!armed || !event.isTrusted) return;
+    if (!armed || !event.isTrusted || isChipEvent(event)) return;
     const at = Date.now();
     if (wheelBurst
         && (at - wheelBurst.last > WHEEL_BURST_GAP_MS
@@ -276,7 +370,7 @@
   }
 
   function onPointerDown(event) {
-    if (!armed || !event.isTrusted || event.button !== 0) return;
+    if (!armed || !event.isTrusted || event.button !== 0 || isChipEvent(event)) return;
     const raw = event.composedPath ? event.composedPath()[0] : event.target;
     pointerDrag = {
       downTarget: raw,
@@ -304,7 +398,7 @@
   function onPointerUp(event) {
     const drag = pointerDrag;
     pointerDrag = null;
-    if (!drag || !armed || !event.isTrusted || nativeDrag) return;
+    if (!drag || !armed || !event.isTrusted || nativeDrag || isChipEvent(event)) return;
     if (drag.dist < DRAG_MIN_PX || drag.scrolled) return; // click / scrollbar
     const upRaw = event.composedPath ? event.composedPath()[0] : event.target;
     const from = interactiveTarget(drag.downTarget);
@@ -351,7 +445,7 @@
   }
 
   function onKeydown(event) {
-    if (!armed || !event.isTrusted) return;
+    if (!armed || !event.isTrusted || isChipEvent(event)) return;
     if (!KEY_ALLOWLIST.has(event.key)) return;
     if (event.key === "Enter" || event.key === "Tab") flushChange();
     send({ type: "keyDown", key: event.key });
@@ -404,20 +498,31 @@
     if (event.isTrusted) lastHover = event.target;
   }
 
+  let lastCount = 0;
+
   function arm(options) {
     startEpoch = options.startEpoch;
     maskTyped = Boolean(options.maskTyped);
     rhythmOff = Boolean(options.rhythmOff);
+    if (typeof options.count === "number") lastCount = options.count;
     armed = true;
+    updateChip("recording", lastCount);
     broadcastFrameIndices();
     clearInterval(frameBroadcast);
     frameBroadcast = setInterval(broadcastFrameIndices, 2000);
+  }
+
+  function pause() {
+    flushChange();
+    armed = false;
+    updateChip("paused", lastCount);
   }
 
   function disarm() {
     armed = false;
     clearInterval(frameBroadcast);
     frameBroadcast = null;
+    updateChip("off");
   }
 
   window.addEventListener("click", (e) => onPointer(e, "click"), true);
@@ -454,6 +559,15 @@
     } else if (message.kind === "hve-rhythm") {
       rhythmOff = Boolean(message.rhythmOff);
       sendResponse({ ok: true });
+    } else if (message.kind === "hve-pause") {
+      pause();
+      sendResponse({ ok: true });
+    } else if (message.kind === "hve-count") {
+      lastCount = message.n;
+      updateChip(message.paused ? "paused" : "recording", lastCount);
+      sendResponse({ ok: true });
+    } else if (message.kind === "hve-ping") {
+      sendResponse({ alive: true, armed });
     } else if (message.kind === "hve-hover") {
       const target = interactiveTarget(lastHover);
       if (armed && target && target.nodeType === 1) {

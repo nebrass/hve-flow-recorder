@@ -12,27 +12,59 @@ function send(message) {
   });
 }
 
+const STEP_ICONS = {
+  click: "🖱", doubleClick: "🖱", change: "⌨", keyDown: "⌨", keyUp: "⌨",
+  scroll: "📜", navigate: "🔗", hover: "👆", setViewport: "🖥",
+  "hve-wheel": "🔍", "hve-drag": "✋", "hve-upload": "📎",
+};
+
+function markerChip(step) {
+  const mark = document.createElement("span");
+  mark.className = "mark";
+  mark.textContent = `#${step.marker}`;
+  mark.title = "Click to rename this marker";
+  mark.addEventListener("click", () => {
+    const input = document.createElement("input");
+    input.value = step.marker;
+    mark.textContent = "";
+    mark.appendChild(input);
+    input.focus();
+    const commit = async () => {
+      const value = input.value.trim();
+      if (value && value !== step.marker) {
+        await send({ kind: "hve-rename-marker", index: step.index, marker: value });
+      }
+      await refresh();
+    };
+    input.addEventListener("blur", commit);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") input.blur();
+    });
+  });
+  return mark;
+}
+
 function renderSteps(steps) {
-  el("stepsSummary").textContent = `Steps (${steps.length}) — delete any before download`;
+  el("stepsSummary").textContent = `Steps (${steps.length}) — delete or rename before download`;
   const list = el("stepsList");
   list.textContent = "";
   for (const step of steps) {
     const item = document.createElement("li");
+    const icon = document.createElement("span");
+    icon.className = "icon";
+    icon.textContent = STEP_ICONS[step.type] || "•";
+    item.appendChild(icon);
     const label = document.createElement("span");
     label.className = "label";
     label.textContent = `${(step.t / 1000).toFixed(1)}s ${step.type}`
       + (step.label ? ` — ${step.label}` : "")
       + (step.note ? ` (${step.note})` : "");
     item.appendChild(label);
-    if (step.marker) {
-      const mark = document.createElement("span");
-      mark.className = "mark";
-      mark.textContent = `#${step.marker}`;
-      item.appendChild(mark);
-    }
+    if (step.marker) item.appendChild(markerChip(step));
     const remove = document.createElement("button");
     remove.textContent = "×";
     remove.title = "Delete this step";
+    remove.setAttribute("aria-label", `Delete step: ${step.type}`);
     remove.addEventListener("click", async () => {
       await send({ kind: "hve-delete", index: step.index });
       await refresh();
@@ -44,11 +76,17 @@ function renderSteps(steps) {
 
 async function refresh() {
   const state = (await send({ kind: "hve-state" })) || { recording: false, stepCount: 0 };
-  el("dot").classList.toggle("rec", state.recording);
+  el("dot").classList.toggle("rec", state.recording && !state.paused);
+  el("dot").classList.toggle("paused", Boolean(state.recording && state.paused));
+  const tabs = state.tabCount > 1 ? ` · ${state.tabCount} tabs` : "";
   el("status").textContent = state.recording
-    ? `Recording — ${state.stepCount} step${state.stepCount === 1 ? "" : "s"}`
+    ? `${state.paused ? "Paused" : "Recording"} — ${state.stepCount} step${state.stepCount === 1 ? "" : "s"}${tabs}`
     : (state.stepCount ? `Stopped — ${state.stepCount} steps captured` : "Idle");
+  el("warning").hidden = !state.warning;
+  el("warning").textContent = state.warning || "";
   el("start").hidden = state.recording;
+  el("pause").hidden = !state.recording;
+  el("pause").textContent = state.paused ? "Resume" : "Pause";
   el("stop").hidden = !state.recording;
   el("annotate").hidden = !state.recording;
   el("save").hidden = state.stepCount === 0;
@@ -58,6 +96,12 @@ async function refresh() {
     if (listing && listing.steps) renderSteps(listing.steps);
   }
 }
+
+el("pause").addEventListener("click", async () => {
+  const state = (await send({ kind: "hve-state" })) || {};
+  await send({ kind: state.paused ? "hve-resume" : "hve-pause" });
+  await refresh();
+});
 
 el("mask").addEventListener("change", async (event) => {
   await send({ kind: "hve-set-mask", maskTyped: event.target.checked });

@@ -67,8 +67,14 @@ can read these files; anything hve-aware paces with them.
 - `<all_urls>` + content scripts in all frames — it is a recorder; it must see the page you
   record, including same-origin iframes. It stays dormant except during a recording, captures
   only in the tab you started, and nothing ever leaves the browser except the file you download.
-- `tabs`, `webNavigation` — the recorded tab's navigations become `navigate` steps.
+- `tabs`, `webNavigation` — the recorded tab's navigations become `navigate` steps; tabs the
+  flow opens are tracked (and show the recording chip too).
 - `storage` (session) — the in-progress step list survives the service worker suspending.
+- `scripting`, `alarms` — the heartbeat and self-heal: detect a capture script gone silent
+  mid-recording and re-inject it rather than lose your steps quietly.
+
+Full policy: [PRIVACY.md](PRIVACY.md). There is **no network code in this extension** — no
+analytics, no telemetry, nothing transmitted, ever.
 
 ## Testing
 
@@ -137,7 +143,26 @@ steps carry the schema's `target` field bound to the tab's URL) and **per-key ty
 known biometric, so raw intervals are never stored, and a popup toggle disables rhythm capture
 entirely).
 
-## Known limits (v0.3)
+## v0.4 — disclosure, control, and resilience
+
+- **On-page recording chip** in every armed tab (child tabs included): "● Recording — N steps ·
+  *stays on this device — under your control*", with **Pause/Resume**, **Stop**, and note ✎ /
+  marker ⚑ buttons right on it. You always know capture is live; the chip's own events are
+  filtered from the recording, and since the extension never runs during the pipeline's filmed
+  replay, it can never appear in footage.
+- **Silent-capture protection**: a 30-second heartbeat pings every tracked tab; a dead capture
+  script (e.g. after an extension update) is re-injected automatically, and the badge flips to
+  `!` with a popup warning naming the tab either way — recording 30 steps into the void is no
+  longer possible.
+- **Pause/resume** — set something up mid-flow without recording junk steps.
+- **First-run onboarding page**, **dark mode** everywhere, step-type icons in the popup's step
+  list, click-to-rename markers, and a tracked-tab count in the status line.
+- **Compliance artifacts**: [PRIVACY.md](PRIVACY.md) (the policy both stores ask for — local-only,
+  no network code, verifiable) and [STORE.md](STORE.md) (the submission checklist with every
+  dashboard answer pre-written). Version tags produce a GitHub **release** carrying the
+  store-uploadable zip.
+
+## Known limits (v0.4)
 
 - True touchscreen pinch (two-finger touch on a touch display) is not captured; trackpad pinch
   is (it arrives as ctrl+wheel).
