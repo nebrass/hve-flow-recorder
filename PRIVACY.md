@@ -45,11 +45,11 @@ it contains **no network code** and transmits nothing, to anyone, ever.
 
 | Permission | Why |
 |---|---|
-| Host access (`<all_urls>`) | A recorder must observe interactions on whatever site you choose to record, including same-origin iframes. The content script is dormant except during a recording you started. |
+| Host access (`<all_urls>`, **optional — requested at first use**) | A recorder must observe interactions on whatever site you choose to record, including same-origin iframes. Nothing is requested at install: the browser asks for this the first time you press Start (you must choose **Allow** for recording to work), the grant persists until you revoke it in the browser's extension settings, and capture code is placed on pages **only while a recording session runs** — outside a session the extension injects nothing anywhere. |
 | `tabs` | Identify the recorded tab, its URL for navigation steps, and tabs the recorded flow opens. |
 | `webNavigation` | Record page navigations and single-page-app route changes as steps. |
 | `storage` | Keep the in-progress step list in session storage so a suspended service worker loses nothing. |
-| `scripting` | Self-heal: if the capture script goes silent mid-recording (e.g. after an extension update), it is re-injected so steps are not silently lost — you are warned either way. |
+| `scripting` | Places the capture files on pages only for the duration of a recording session (registered when you press Start, unregistered at Stop — nothing is declared in the manifest), and re-injects them if they go silent mid-recording so steps are not silently lost. Only the extension's own packaged files are ever injected. |
 | `alarms` | The 30-second heartbeat that detects the situation above. |
 
 ## Third parties

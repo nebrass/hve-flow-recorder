@@ -4,6 +4,12 @@
 // list and the schema; this file owns targets, values, and timing.
 
 (() => {
+  // v0.5 injects at Start (executeScript), on navigation (registered script),
+  // and on self-heal — all into one isolated world. Reentry must be a no-op
+  // or every listener doubles and every action records twice.
+  if (window.__hveCaptureLoaded) return;
+  window.__hveCaptureLoaded = true;
+
   let armed = false;
   let startEpoch = 0;
   let maskTyped = false;

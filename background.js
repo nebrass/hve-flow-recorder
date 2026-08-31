@@ -26,6 +26,35 @@ const EMPTY = {
 
 const CONTENT_FILES = ["vendor/hve-vendor.js", "shim.js", "selectors.js", "content.js"];
 
+// v0.5 consent model: no host access at install. The popup requests
+// <all_urls> inside the Start click (a user gesture — required for the
+// browser's grant prompt), and the capture files exist on pages only while a
+// session runs: registered here at Start, unregistered at Stop.
+function hasSiteAccess() {
+  return api.permissions.contains({ origins: ["<all_urls>"] });
+}
+
+async function registerCapture(tabId) {
+  await api.scripting.registerContentScripts([{
+    id: "hve-capture",
+    js: CONTENT_FILES,
+    matches: ["<all_urls>"],
+    allFrames: true,
+    runAt: "document_idle",
+    persistAcrossSessions: false,
+  }]);
+  // Registered scripts do not retro-inject into already-loaded pages; the
+  // session tab needs the files now.
+  await api.scripting.executeScript(
+    { target: { tabId, allFrames: true }, files: CONTENT_FILES });
+}
+
+async function unregisterCapture() {
+  try {
+    await api.scripting.unregisterContentScripts({ ids: ["hve-capture"] });
+  } catch { /* nothing registered */ }
+}
+
 function armOptions(session) {
   return {
     kind: "hve-arm",
@@ -120,6 +149,10 @@ function mergeDoubleClick(steps, incoming) {
 }
 
 async function beginSession(tabId) {
+  if (!(await hasSiteAccess())) {
+    throw new Error("no-site-access");
+  }
+  await registerCapture(tabId);
   const described = await api.tabs.sendMessage(tabId, { kind: "hve-describe" });
   const startEpoch = Date.now();
   const steps = [
@@ -175,6 +208,7 @@ async function stopSession() {
   session.recording = false;
   session.paused = false;
   await setState(session);
+  await unregisterCapture();
   api.alarms.clear("hve-heartbeat");
   setBadge("");
 }
@@ -367,8 +401,16 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.kind === "hve-start") {
-      await beginSession(message.tabId);
-      sendResponse({ ok: true });
+      try {
+        await beginSession(message.tabId);
+        sendResponse({ ok: true });
+      } catch (error) {
+        sendResponse({
+          ok: false,
+          reason: String(error && error.message).includes("no-site-access")
+            ? "no-site-access" : "unreachable",
+        });
+      }
       return;
     }
 
@@ -478,6 +520,28 @@ api.runtime.onInstalled.addListener((details) => {
   if (details.reason === "install") {
     api.tabs.create({ url: api.runtime.getURL("onboarding.html") });
   }
+});
+
+// Revoking site access mid-session (browser settings) halts capture on any
+// page loaded afterwards; say so instead of recording into the void.
+if (api.permissions && api.permissions.onRemoved) {
+  api.permissions.onRemoved.addListener((removed) => locked(async () => {
+    if (!removed.origins || !removed.origins.length) return;
+    const session = await getState();
+    if (!session.recording) return;
+    session.warning = "Site access was revoked in browser settings — pages "
+      + "loaded from now on cannot be captured. Stop, re-grant on the next "
+      + "Start, and retake.";
+    await setState(session);
+    setBadge("warn");
+  }));
+}
+
+// Crash hygiene: a worker restart with no live session must not leave the
+// capture files registered browser-wide.
+locked(async () => {
+  const session = await getState();
+  if (!session.recording) await unregisterCapture();
 });
 
 api.webNavigation.onHistoryStateUpdated.addListener((details) => {

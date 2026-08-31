@@ -10,8 +10,8 @@ each store's *listing* description field, not the manifest.
 ## Dashboards
 
 - **Chrome**: https://chrome.google.com/webstore/devconsole — one-time $5, Google account with
-  2-step verification. Expect manual review (broad host permissions); the justifications below
-  are what it wants.
+  2-step verification. Since v0.5 there are no install-time host permissions (optional, granted
+  at first Start), which avoids the broad-host-permission review delay.
 - **Edge**: https://partner.microsoft.com/dashboard/microsoftedge — free; sign in with the
   personal GitHub account. Fill Availability → Properties → Privacy → Listings → notes.
 - **Firefox (AMO)**: https://addons.mozilla.org/developers/ — free; signing makes installs
@@ -26,18 +26,22 @@ each store's *listing* description field, not the manifest.
 > is the file the user downloads.
 
 **Permission justifications**
-- `host_permissions <all_urls>`: a recorder must observe interactions on whatever site the user
-  chooses to record, including same-origin iframes; the content script is dormant except during
-  a recording the user explicitly starts, and captures only in that tab (and tabs that flow
-  opens, each showing a visible recording indicator).
+- Host permission `<all_urls>` (**optional_host_permissions** — no host access at install): a
+  recorder must observe interactions on whatever site the user chooses to record, including
+  same-origin iframes, so the site cannot be predeclared. Access is requested at runtime, inside
+  the user's Start-recording gesture, via the browser's own consent prompt; capture scripts are
+  registered only for the duration of a recording session and unregistered at Stop — outside a
+  session the extension injects nothing on any page. Capture happens only in the started tab
+  (and tabs that flow opens, each showing a visible on-page recording indicator).
 - `tabs`: identifies the recorded tab, its URL for navigate steps, and tabs the recorded flow
   itself opens (multi-tab flows).
 - `webNavigation`: records page navigations and SPA route changes as steps.
 - `storage`: the in-progress step list lives in session storage so a suspended service worker
   loses nothing; cleared when the browser closes.
-- `scripting`: self-heal only — if the capture script goes silent mid-recording (extension
-  update), it is re-injected so the user's steps are not silently lost; the user is warned
-  either way.
+- `scripting`: places the capture files on pages only for the duration of a recording session
+  (registered at Start, unregistered at Stop — there are no manifest content scripts), and
+  re-injects them if they go silent mid-recording so steps are not lost quietly. Only the
+  extension's own packaged files are ever injected.
 - `alarms`: the 30-second heartbeat that detects the silent-capture situation above.
 
 **Remote code**: No. All code is packaged; the two vendored MIT libraries are bundled at build
@@ -69,13 +73,16 @@ disclosure consistent under manual review; PRIVACY.md carries the local-only exp
 ## Certification / reviewer test notes (Edge asks explicitly; helps Chrome too)
 
 > 1. Load any https page. Click the toolbar icon → "Start recording this tab".
-> 2. A chip appears bottom-right: "Recording — N steps · stays on this device — under your
+> 2. **The browser shows its site-access consent prompt (first Start only) — choose Allow.**
+>    Recording deliberately cannot begin without it; denying shows an explanatory message and
+>    nothing is injected. No host access exists at install time.
+> 3. A chip appears bottom-right: "Recording — N steps · stays on this device — under your
 >    control", with Pause and Stop.
-> 3. Click around, type into a field, scroll. The count rises. Type into a password field.
-> 4. Stop (chip or popup) → name it → Download JSON.
-> 5. Verify: the JSON lists the steps with an `hve.t` timestamp each; the password `change`
+> 4. Click around, type into a field, scroll. The count rises. Type into a password field.
+> 5. Stop (chip or popup) → name it → Download JSON.
+> 6. Verify: the JSON lists the steps with an `hve.t` timestamp each; the password `change`
 >    step has `"value": ""`; no network requests are made at any point (network panel stays
->    empty).
+>    empty); after Stop, no extension script remains on any page (inspect any tab's sources).
 
 ## Per-release routine
 

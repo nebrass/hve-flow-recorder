@@ -62,11 +62,37 @@ same-origin `frame` index paths — plus one optional per-step namespace consume
 `t` is milliseconds since recording start. Anything that only understands the baseline schema
 can read these files; anything hve-aware paces with them.
 
+## v0.5 — consent-first site access (what you must do for it to work)
+
+Since v0.5 the extension holds **no site access at install** — the install dialog shows no
+"read all your data" warning, and there are no content scripts declared in the manifest at all.
+Instead:
+
+1. The **first time you press Start recording**, the browser shows its own consent prompt
+   ("Read and change all your data on all websites"). **You must choose Allow** — this is the
+   required action; recording deliberately cannot begin without it, and the popup tells you so
+   if you decline. The prompt only appears inside your click (browsers refuse permission
+   requests outside a user gesture), so if you ever miss it, just press Start again.
+2. The grant is **one-time and persistent** — no prompt on later recordings.
+3. Capture scripts exist on pages **only during a session**: registered when you press Start,
+   unregistered at Stop. Outside a recording, the extension injects nothing, anywhere. (During
+   a session the files load browser-natively on navigations, but stay dormant in any tab that
+   isn't part of your recording.)
+4. **Revoking**: browser settings → the extension → Site access (or "Remove permission"). The
+   next Start simply re-prompts. Revoking *mid-recording* halts capture on pages loaded from
+   then on — the badge flips to `!` with a warning saying exactly that, so stop, re-grant, and
+   retake rather than trusting a half-captured flow.
+
+Firefox behaves the same way with its own prompt wording (it already treated `<all_urls>` as
+opt-in in earlier versions, so this makes Chrome and Edge match).
+
 ## Permissions, honestly
 
-- `<all_urls>` + content scripts in all frames — it is a recorder; it must see the page you
-  record, including same-origin iframes. It stays dormant except during a recording, captures
-  only in the tab you started, and nothing ever leaves the browser except the file you download.
+- Site access (`<all_urls>`) is **optional and granted at first Start** — nothing at install,
+  and no content scripts exist in the manifest at all; capture files are registered only while
+  a session runs (see the v0.5 consent section above). Capture happens only in the tab you
+  started (and tabs that flow opens), and nothing ever leaves the browser except the file you
+  download.
 - `tabs`, `webNavigation` — the recorded tab's navigations become `navigate` steps; tabs the
   flow opens are tracked (and show the recording chip too).
 - `storage` (session) — the in-progress step list survives the service worker suspending.

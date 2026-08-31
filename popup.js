@@ -117,9 +117,25 @@ el("start").addEventListener("click", async () => {
     el("status").textContent = "Open a regular web page first.";
     return;
   }
+  // Consent moment: site access is requested here, inside the click gesture
+  // (the browser refuses the prompt outside one). One-time — the grant
+  // persists until revoked in browser settings.
+  let granted = false;
+  try {
+    granted = await ext.permissions.request({ origins: ["<all_urls>"] });
+  } catch {
+    granted = false;
+  }
+  if (!granted) {
+    el("status").textContent =
+      "Recording needs site access — click Start again and choose Allow.";
+    return;
+  }
   const reply = await send({ kind: "hve-start", tabId: tab.id });
   if (!reply || !reply.ok) {
-    el("status").textContent = "Could not reach the page — reload it once and retry.";
+    el("status").textContent = reply && reply.reason === "no-site-access"
+      ? "Recording needs site access — click Start again and choose Allow."
+      : "Could not reach the page — reload it once and retry.";
     return;
   }
   await refresh();
