@@ -114,14 +114,40 @@ The vendored bundle (`vendor/hve-vendor.js`, ~16 kB) is committed; users load un
 toolchain. `npm run vendor` (esbuild) rebuilds it; `bash package.sh` produces the
 store-uploadable zip.
 
-## Known limits (v0.2)
+## v0.3 — the formerly "unresolvable" gestures (see the research addendum)
 
-- Wheel-zoom, pinch, drag, and file-upload gestures are not captured — the Puppeteer Replay
-  schema has no step for them and the replay pipeline could not perform them faithfully anyway.
-- Keystroke-level rhythm inside a field is summarized as `hve.typingMs`, not per-key times.
-- One tab per recording session.
-- Unpacked/temporary installs only until store signing lands (Firefox drops temporary add-ons
-  on restart); `package.sh` already builds the uploadable artifact.
+The schema's own `CustomStep {name, parameters}` is the sanctioned extension point, so v0.3
+records three named custom steps the pipeline understands (a plain `@puppeteer/replay` runner
+without a handler skips them — the trade is recorded in the pipeline's format contract):
+
+- **`hve-wheel`** — coalesced wheel/zoom bursts over surfaces that consume the wheel without
+  scrolling (canvas visuals), with the ctrl flag. Trackpad **pinch-zoom is included for free**:
+  per MDN, trackpad zoom gestures fire wheel events with `ctrlKey` set. Ordinary wheel
+  scrolling stays a `scroll` step, never double-recorded.
+- **`hve-drag`** — both native HTML5 drag-and-drop (`dragstart`/`drop`) and JS/pointer drags
+  (pointer-down → sustained movement → up, with timed waypoints), guarded against
+  text-selection and scrollbar false positives, phantom click suppressed. Neither DevTools
+  Recorder nor Playwright codegen records drags at all.
+- **`hve-upload`** — a file input's chosen file *names* (never bytes); replay stages the files
+  and performs the upload.
+
+Also new: **multi-tab flows** (tabs opened from the session tab are armed automatically; their
+steps carry the schema's `target` field bound to the tab's URL) and **per-key typing rhythm**
+(`hve.keyTimes`, inter-key deltas **quantized to 20 ms** and capped — keystroke timing is a
+known biometric, so raw intervals are never stored, and a popup toggle disables rhythm capture
+entirely).
+
+## Known limits (v0.3)
+
+- True touchscreen pinch (two-finger touch on a touch display) is not captured; trackpad pinch
+  is (it arrives as ctrl+wheel).
+- Wheel replay is a synthetic event dispatch (untrusted) until `chrome-devtools-mcp` grows a
+  wheel/gesture tool — CDP itself supports trusted wheels (`Input.dispatchMouseEvent
+  type=mouseWheel`), the MCP just doesn't expose it yet.
+- Key *hold* durations are not recorded — only quantized inter-key intervals.
+- Store **upload** is the one human step left: `npx web-ext lint` passes with 0 errors, CI
+  lints and packages the artifact on every push, and `package.sh` builds the uploadable zip —
+  signing requires your store accounts.
 
 ## License
 

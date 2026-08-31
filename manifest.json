@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HVE Flow Recorder",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Record a browsing flow with real timing and download it as DevTools-Recorder-compatible JSON (plus hve timing fields) for replay by the hve-video-director capture pipeline.",
   "permissions": ["storage", "webNavigation", "tabs"],
   "host_permissions": ["<all_urls>"],

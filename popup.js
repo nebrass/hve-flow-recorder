@@ -63,6 +63,10 @@ el("mask").addEventListener("change", async (event) => {
   await send({ kind: "hve-set-mask", maskTyped: event.target.checked });
 });
 
+el("rhythm").addEventListener("change", async (event) => {
+  await send({ kind: "hve-set-rhythm", rhythmOff: event.target.checked });
+});
+
 el("start").addEventListener("click", async () => {
   const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
   if (!tab || !/^https?:/.test(tab.url || "")) {

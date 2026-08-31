@@ -61,6 +61,44 @@ builder; uniqueness becomes guaranteed instead of best-effort. (Also the approac
 - **DevTools export-plugin API** — receives the timing-less schema; verified unable to carry
   the enrichment this extension exists for.
 
+## v0.3 addendum — resolving the "unresolvable" (2026-08-31)
+
+Second pass, aimed at the remaining limits. Findings, each from a primary source:
+
+- **The schema has a sanctioned extension point.** `CustomStep` is
+  `{type: "customStep", name: string, parameters: unknown}` intersected with
+  `StepWithTarget`/`StepWithFrame` (so it carries `frame`, `target`, `assertedEvents`).
+  Wheel, drag, and upload therefore get a *legal* home as named custom steps —
+  `hve-wheel`, `hve-drag`, `hve-upload` — instead of schema-breaking new types. A foreign
+  `@puppeteer/replay` runner without a handler skips or rejects custom steps; that trade is
+  explicit and recorded in the pipeline's format contract.
+- **Trackpad pinch IS ctrl+wheel.** MDN, verbatim: "Zooming actions using the wheel or trackpad
+  also fire `wheel` events (with `ctrlKey` set to true)." Capturing coalesced wheel bursts with
+  the ctrl flag captures pinch-zoom on every desktop trackpad. (True touchscreen pinch remains
+  out of scope for a desktop recorder.)
+- **Trusted wheel replay exists in CDP, just not in the MCP tool surface.**
+  `Input.dispatchMouseEvent` accepts `type: "mouseWheel"` with `deltaX`/`deltaY` and a Ctrl
+  modifier bit; `Input.dispatchDragEvent`/`Input.setInterceptDrags` exist (experimental). The
+  interim replay is a synthetic `WheelEvent` dispatch (untrusted — works wherever the app does
+  not check `isTrusted`, which canvas zoom handlers rarely do); the exit is a wheel/drag tool
+  ask on `chrome-devtools-mcp`.
+- **Drag recording would exceed the state of the art, not chase it.** Playwright's codegen still
+  cannot record drag-and-drop (open feature request microsoft/playwright#19892); DevTools
+  Recorder doesn't either. v0.3 records both native HTML5 DnD (`dragstart`/`drop`) and
+  JS/pointer drags (pointer-down → sustained movement → up, with waypoints), with guards
+  against text-selection and scrollbar false positives and suppression of the phantom click.
+- **`target` is a free string, default `"main"`.** v0.3 binds it to the acting tab's URL: tabs
+  opened from the session tab are armed automatically, their steps carry `target`, and replay
+  selects the matching page after the step that opened it.
+- **Per-key rhythm is a biometric.** Keystroke-dynamics research (Monrose/Rubin lineage; NDSS
+  "I can be You"; explicit obfuscation work on inter-keystroke intervals) shows raw timings
+  identify people. v0.3 records `hve.keyTimes` as inter-key deltas **quantized to 20 ms** and
+  capped, with a popup toggle to disable rhythm capture entirely — the obfuscation literature's
+  own mitigation, applied at capture time.
+- **Store signing** is automated up to the credential boundary: `web-ext lint` (Mozilla's
+  official validator) in CI plus the packaged artifact; the upload itself requires the store
+  accounts and stays a human step.
+
 ## Build posture
 
 Both vendored libraries ship as modules; MV3 content scripts are classic scripts. One dev-only

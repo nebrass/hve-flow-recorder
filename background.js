@@ -10,12 +10,15 @@ const api = globalThis.browser ?? globalThis.chrome;
 const EMPTY = {
   recording: false,
   tabId: null,
+  trackedTabs: [],   // session tab + tabs it opened (multi-target flows)
+  targets: {},       // tabId → that tab's current URL (steps' `target` value)
   startEpoch: 0,
   startUrl: "",
   title: "",
   steps: [],
   pendingAnnotation: null,
   maskTyped: false,
+  rhythmOff: false,
   markerCount: 0,
 };
 
@@ -43,12 +46,15 @@ function setBadge(on) {
   if (on) api.action.setBadgeBackgroundColor({ color: "#c0392b" });
 }
 
-function schemaStep(raw, annotation) {
+function schemaStep(raw, annotation, targetUrl) {
   const step = { type: raw.type };
-  if (raw.selectors) {
-    step.target = "main";
+  if (raw.type === "customStep") {
+    step.name = raw.name;
+    step.parameters = raw.parameters;
+  } else if (raw.selectors) {
     step.selectors = raw.selectors;
   }
+  if (targetUrl) step.target = targetUrl; // omitted = "main" per the schema
   if (raw.frame) step.frame = raw.frame;
   for (const field of ["value", "key", "url", "x", "y", "offsetX", "offsetY"]) {
     if (raw[field] !== undefined) step[field] = raw[field];
@@ -56,6 +62,7 @@ function schemaStep(raw, annotation) {
   const hve = { t: Math.round(raw.hveT) };
   if (raw.note) hve.note = raw.note;
   if (raw.typingMs) hve.typingMs = Math.round(raw.typingMs);
+  if (raw.keyTimes && raw.keyTimes.length) hve.keyTimes = raw.keyTimes;
   if (annotation) {
     if (annotation.marker) hve.marker = annotation.marker;
     if (annotation.note) hve.note = hve.note
@@ -66,7 +73,9 @@ function schemaStep(raw, annotation) {
 }
 
 function sameSelectors(a, b) {
-  return JSON.stringify(a && a.selectors) === JSON.stringify(b && b.selectors);
+  const of = (step) => step
+    && (step.selectors || (step.parameters && step.parameters.selectors));
+  return JSON.stringify(of(a)) === JSON.stringify(of(b));
 }
 
 // A double-click reaches us as click, click, doubleClick on the same target;
@@ -109,25 +118,31 @@ async function beginSession(tabId) {
     ...EMPTY,
     recording: true,
     tabId,
+    trackedTabs: [tabId],
+    targets: { [String(tabId)]: described.url },
     startEpoch,
     startUrl: described.url,
     steps,
   });
   await api.tabs.sendMessage(tabId, { kind: "hve-arm", startEpoch,
-                                      maskTyped: false });
+                                      maskTyped: false, rhythmOff: false });
   setBadge(true);
 }
 
 async function stopSession() {
   const session = await getState();
-  if (session.tabId !== null) {
+  for (const tabId of session.trackedTabs) {
     try {
       // The disarm reply carries any still-pending typed value: a
       // fire-and-forget flush loses the race against the session closing.
-      const replies = await api.tabs.sendMessage(
-        session.tabId, { kind: "hve-disarm" });
+      const replies = await api.tabs.sendMessage(tabId, { kind: "hve-disarm" });
       const pending = replies && replies.pending;
-      if (pending) session.steps = [...session.steps, schemaStep(pending, null)];
+      if (pending) {
+        const targetUrl = tabId === session.tabId
+          ? null : session.targets[String(tabId)];
+        session.steps = [...session.steps,
+                         schemaStep(pending, null, targetUrl)];
+      }
     } catch { /* tab may be gone; the steps survive */ }
   }
   session.recording = false;
@@ -172,11 +187,14 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const session = await getState();
 
     if (message.kind === "hve-step") {
-      if (!session.recording || !sender.tab || sender.tab.id !== session.tabId) {
+      const mine = sender.tab && session.trackedTabs.includes(sender.tab.id);
+      if (!session.recording || !mine) {
         sendResponse({ ok: false });
         return;
       }
-      const step = schemaStep(message.step, session.pendingAnnotation);
+      const targetUrl = sender.tab.id === session.tabId
+        ? null : (sender.tab.url || session.targets[String(sender.tab.id)]);
+      const step = schemaStep(message.step, session.pendingAnnotation, targetUrl);
       session.pendingAnnotation = null;
       session.steps = [...mergeDoubleClick(session.steps, step), step];
       await setState(session);
@@ -185,27 +203,32 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     if (message.kind === "hve-status") {
-      const mine = sender.tab && sender.tab.id === session.tabId;
+      const mine = sender.tab && session.trackedTabs.includes(sender.tab.id);
       sendResponse({
         recording: Boolean(session.recording && mine),
         startEpoch: session.startEpoch,
         maskTyped: session.maskTyped,
+        rhythmOff: session.rhythmOff,
       });
       return;
     }
 
     if (message.kind === "hve-steps") {
       sendResponse({
-        steps: session.steps.map((step, index) => ({
-          index,
-          type: step.type,
-          t: step.hve ? step.hve.t : 0,
-          label: step.url
-            || (step.selectors && String(step.selectors[0][0]).slice(0, 60))
-            || step.key || "",
-          note: (step.hve && step.hve.note) || "",
-          marker: (step.hve && step.hve.marker) || "",
-        })),
+        steps: session.steps.map((step, index) => {
+          const selectors = step.selectors
+            || (step.parameters && step.parameters.selectors);
+          return {
+            index,
+            type: step.type === "customStep" ? step.name : step.type,
+            t: step.hve ? step.hve.t : 0,
+            label: step.url
+              || (selectors && String(selectors[0][0]).slice(0, 60))
+              || step.key || "",
+            note: (step.hve && step.hve.note) || "",
+            marker: (step.hve && step.hve.marker) || "",
+          };
+        }),
       });
       return;
     }
@@ -221,13 +244,26 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.kind === "hve-set-mask") {
       session.maskTyped = Boolean(message.maskTyped);
       await setState(session);
-      if (session.recording && session.tabId !== null) {
+      for (const tabId of session.recording ? session.trackedTabs : []) {
         try {
-          await api.tabs.sendMessage(session.tabId,
+          await api.tabs.sendMessage(tabId,
             { kind: "hve-mask", maskTyped: session.maskTyped });
         } catch { /* next page load picks it up from hve-status */ }
       }
       sendResponse({ ok: true, maskTyped: session.maskTyped });
+      return;
+    }
+
+    if (message.kind === "hve-set-rhythm") {
+      session.rhythmOff = Boolean(message.rhythmOff);
+      await setState(session);
+      for (const tabId of session.recording ? session.trackedTabs : []) {
+        try {
+          await api.tabs.sendMessage(tabId,
+            { kind: "hve-rhythm", rhythmOff: session.rhythmOff });
+        } catch { /* next page load picks it up from hve-status */ }
+      }
+      sendResponse({ ok: true, rhythmOff: session.rhythmOff });
       return;
     }
 
@@ -290,16 +326,58 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
 api.webNavigation.onCommitted.addListener((details) => locked(async () => {
   if (details.frameId !== 0) return;
   const session = await getState();
-  if (!session.recording || details.tabId !== session.tabId) return;
+  if (!session.recording || !session.trackedTabs.includes(details.tabId)) return;
   const t = Date.now() - session.startEpoch;
+  const key = String(details.tabId);
+  if (details.tabId !== session.tabId) {
+    // A child tab: its first document is the click's side effect (already an
+    // assertedEvent there); later full navigations become navigate steps
+    // addressed to that tab's previous URL.
+    const previous = session.targets[key];
+    if (previous && previous !== details.url) {
+      session.steps = [...session.steps, {
+        type: "navigate",
+        url: details.url,
+        target: previous,
+        assertedEvents: [{ type: "navigation", url: details.url }],
+        hve: { t: Math.round(t) },
+      }];
+    }
+    session.targets = { ...session.targets, [key]: details.url };
+    await setState(session);
+    return;
+  }
+  session.targets = { ...session.targets, [key]: details.url };
   // The initial navigate is synthesized at start; skip its immediate echo.
-  if (t < 500 && details.url === session.startUrl) return;
+  if (t < 500 && details.url === session.startUrl) {
+    await setState(session);
+    return;
+  }
   session.steps = [...session.steps, {
     type: "navigate",
     url: details.url,
     assertedEvents: [{ type: "navigation", url: details.url }],
     hve: { t: Math.round(t) },
   }];
+  await setState(session);
+}));
+
+api.tabs.onCreated.addListener((tab) => locked(async () => {
+  const session = await getState();
+  if (!session.recording || tab.openerTabId === undefined) return;
+  if (!session.trackedTabs.includes(tab.openerTabId)
+      || session.trackedTabs.includes(tab.id)) return;
+  session.trackedTabs = [...session.trackedTabs, tab.id];
+  session.targets = { ...session.targets,
+    [String(tab.id)]: tab.pendingUrl || tab.url || "" };
+  await setState(session);
+  // Its content script arms itself through hve-status once the page loads.
+}));
+
+api.tabs.onRemoved.addListener((tabId) => locked(async () => {
+  const session = await getState();
+  if (!session.trackedTabs.includes(tabId)) return;
+  session.trackedTabs = session.trackedTabs.filter((id) => id !== tabId);
   await setState(session);
 }));
 
@@ -314,8 +392,12 @@ api.commands.onCommand.addListener((command) => locked(async () => {
   const session = await getState();
   if (!session.recording || session.tabId === null) return;
   if (command === "record-hover") {
+    // Hover lands in whichever tracked tab is focused.
+    const [active] = await api.tabs.query({ active: true, currentWindow: true });
+    const tabId = active && session.trackedTabs.includes(active.id)
+      ? active.id : session.tabId;
     try {
-      await api.tabs.sendMessage(session.tabId, { kind: "hve-hover" });
+      await api.tabs.sendMessage(tabId, { kind: "hve-hover" });
     } catch { /* page not reachable; nothing to record */ }
   } else if (command === "add-marker") {
     session.markerCount += 1;

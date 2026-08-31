@@ -59,6 +59,28 @@
   </section>
 
   <section>
+    <h2>7 — Drag (native + pointer)</h2>
+    <div style="display:flex;gap:16px;align-items:center">
+      <div id="drag-src" draggable="true" style="padding:12px;background:#dbe4ff;border-radius:8px;cursor:grab">Drag me (HTML5)</div>
+      <div id="drop-zone" style="padding:20px;border:2px dashed #999;border-radius:8px">Drop here</div>
+      <div id="knob" role="slider" aria-label="Pointer knob" tabindex="0"
+           style="width:44px;height:44px;background:#c0392b;border-radius:50%;cursor:grab"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>8 — Wheel / pinch surface (never scrolls; ctrl+wheel = trackpad pinch)</h2>
+    <div id="canvasish" style="height:120px;background:repeating-linear-gradient(45deg,#eef,#eef 12px,#dde 12px,#dde 24px);border-radius:8px;display:grid;place-items:center">wheel or ctrl+wheel over me</div>
+  </section>
+
+  <section>
+    <h2>9 — Upload + second tab</h2>
+    <label>Pick any small file <input type="file" id="file-in"></label>
+    <p><a href="harness.html#second" target="_blank">Open this harness in a second tab</a>
+       — actions there must carry a <code>target</code>.</p>
+  </section>
+
+  <section>
     <h2>Event log</h2>
     <div id="log"></div>
   </section>
@@ -76,6 +98,18 @@
       document.getElementById("log").textContent += line + "\n";
     }
     window.addEventListener("message", (e) => log("iframe: " + e.data));
+
+    const dropZone = document.getElementById("drop-zone");
+    dropZone.addEventListener("dragover", (e) => e.preventDefault());
+    dropZone.addEventListener("drop", (e) => { e.preventDefault(); log("dropped (html5)"); });
+    const knob = document.getElementById("knob");
+    knob.addEventListener("pointerdown", () => log("knob grabbed"));
+    document.getElementById("canvasish").addEventListener("wheel", (e) => {
+      e.preventDefault();
+      log(`wheel dY=${Math.round(e.deltaY)} ctrl=${e.ctrlKey}`);
+    }, { passive: false });
+    document.getElementById("file-in").addEventListener("change", (e) =>
+      log("file chosen: " + [...e.target.files].map((f) => f.name).join(", ")));
 
     const host = document.getElementById("shadow-host");
     const shadow = host.attachShadow({ mode: "open" });

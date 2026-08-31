@@ -7,11 +7,22 @@
   let armed = false;
   let startEpoch = 0;
   let maskTyped = false;
-  let pendingChange = null; // { element, value, redacted, reason, at, firstAt }
+  let rhythmOff = false;
+  let pendingChange = null; // { element, value, reason, at, firstAt, keyTimes }
   let lastHover = null;
   let frameBroadcast = null;
+  let wheelBurst = null;     // coalesces a wheel/pinch burst into one custom step
+  let pointerDrag = null;    // pointer-heuristic drag tracking
+  let nativeDrag = null;     // HTML5 drag-and-drop tracking
+  let suppressClickUntil = 0;
+  let lastScrollEventAt = 0;
   const scrollTimers = new Map();
   const scrollLastEmit = new Map();
+
+  const KEYTIME_QUANTUM_MS = 20; // inter-key deltas are a biometric; quantize
+  const KEYTIME_CAP = 120;
+  const DRAG_MIN_PX = 12;
+  const WHEEL_BURST_GAP_MS = 300;
 
   const SCROLL_SETTLE_MS = 400;   // quiet time that ends a scroll journey
   const SCROLL_WAYPOINT_MS = 900; // long journeys emit intermediate positions
@@ -122,7 +133,7 @@
 
   function takePendingStep() {
     if (!pendingChange) return null;
-    const { element, value, reason, at, firstAt } = pendingChange;
+    const { element, value, reason, at, firstAt, keyTimes } = pendingChange;
     pendingChange = null;
     const step = {
       type: "change",
@@ -132,6 +143,7 @@
     if (reason) step.note = reason;
     const typing = at - firstAt;
     if (typing > 250) step.typingMs = typing;
+    if (keyTimes && keyTimes.length >= 3) step.keyTimes = keyTimes;
     if (FRAME) step.frame = FRAME;
     step.hveT = Math.max(0, at - startEpoch);
     return step;
@@ -145,6 +157,7 @@
   // ── event handlers ────────────────────────────────────────────────────
   function onPointer(event, type) {
     if (!armed || !event.isTrusted) return;
+    if (Date.now() < suppressClickUntil) return; // phantom click after a drag
     const raw = event.composedPath ? event.composedPath()[0] : event.target;
     const target = interactiveTarget(raw);
     if (pendingChange && pendingChange.element !== target) flushChange();
@@ -167,19 +180,174 @@
     if (!armed || !event.isTrusted) return;
     const el = event.target;
     if (!el || el.nodeType !== 1) return;
+    if (el.matches('input[type="file"]')) {
+      // Choosing a file is not typing: record which file names were picked so
+      // replay can stage and upload them. Never the bytes.
+      send({
+        type: "customStep",
+        name: "hve-upload",
+        parameters: {
+          selectors: HveSelectors.selectorsFor(el),
+          files: Array.from(el.files || []).map((file) => file.name),
+        },
+      });
+      return;
+    }
     const editable = el.matches("input,textarea,select") || el.isContentEditable;
     if (!editable) return;
     if (pendingChange && pendingChange.element !== el) flushChange();
     const at = Date.now();
+    const previous = pendingChange; // same element from here on
+    const keyTimes = previous ? previous.keyTimes : [];
+    if (!rhythmOff && previous && keyTimes.length < KEYTIME_CAP) {
+      const delta = at - previous.at;
+      if (delta > 0) {
+        keyTimes.push(Math.round(delta / KEYTIME_QUANTUM_MS) * KEYTIME_QUANTUM_MS);
+      }
+    }
     pendingChange = {
       element: el,
       value: el.matches("select") ? el.value
         : (el.isContentEditable ? el.textContent : el.value),
       reason: redactionReason(el),
       at,
-      firstAt: pendingChange ? pendingChange.firstAt : at,
+      firstAt: previous ? previous.firstAt : at,
+      keyTimes,
     };
     if (el.matches("select")) flushChange(); // a select commits immediately
+  }
+
+  // ── wheel / pinch (trackpad pinch arrives as wheel with ctrlKey — MDN) ──
+  function closeWheelBurst() {
+    const burst = wheelBurst;
+    wheelBurst = null;
+    if (!burst) return;
+    clearTimeout(burst.timer);
+    // Ordinary wheel scrolling is already captured as scroll steps; a burst
+    // matters when it zoomed (ctrl/pinch) or the page consumed it without
+    // scrolling (canvas surfaces like a report visual).
+    if (!burst.ctrl && lastScrollEventAt >= burst.start - 50) return;
+    send({
+      type: "customStep",
+      name: "hve-wheel",
+      parameters: {
+        selectors: HveSelectors.selectorsFor(burst.target),
+        x: burst.x,
+        y: burst.y,
+        deltaX: Math.round(burst.dx),
+        deltaY: Math.round(burst.dy),
+        ctrl: burst.ctrl,
+      },
+    });
+  }
+
+  function onWheel(event) {
+    if (!armed || !event.isTrusted) return;
+    const at = Date.now();
+    if (wheelBurst
+        && (at - wheelBurst.last > WHEEL_BURST_GAP_MS
+            || wheelBurst.ctrl !== event.ctrlKey)) {
+      closeWheelBurst();
+    }
+    if (!wheelBurst) {
+      const raw = event.composedPath ? event.composedPath()[0] : event.target;
+      wheelBurst = {
+        target: raw && raw.nodeType === 1 ? raw : document.documentElement,
+        x: Math.round(event.clientX),
+        y: Math.round(event.clientY),
+        dx: 0, dy: 0,
+        ctrl: event.ctrlKey,
+        start: at, last: at, timer: null,
+      };
+    }
+    wheelBurst.dx += event.deltaX;
+    wheelBurst.dy += event.deltaY;
+    wheelBurst.last = at;
+    clearTimeout(wheelBurst.timer);
+    wheelBurst.timer = setTimeout(closeWheelBurst, WHEEL_BURST_GAP_MS + 50);
+  }
+
+  // ── drag: HTML5 DnD plus a pointer heuristic (neither DevTools Recorder
+  //    nor Playwright codegen records drags — see docs/research.md) ────────
+  function isDragCandidate(el) {
+    return Boolean(el && el.nodeType === 1
+      && (el.matches(INTERACTIVE_ANCESTOR)
+          || (el.closest && el.closest('[draggable="true"]'))));
+  }
+
+  function onPointerDown(event) {
+    if (!armed || !event.isTrusted || event.button !== 0) return;
+    const raw = event.composedPath ? event.composedPath()[0] : event.target;
+    pointerDrag = {
+      downTarget: raw,
+      x0: event.clientX, y0: event.clientY,
+      at: Date.now(), dist: 0, path: [], lastWaypoint: 0, scrolled: false,
+    };
+  }
+
+  function onPointerMove(event) {
+    if (!pointerDrag || !event.isTrusted) return;
+    const dist = Math.hypot(event.clientX - pointerDrag.x0,
+                            event.clientY - pointerDrag.y0);
+    pointerDrag.dist = Math.max(pointerDrag.dist, dist);
+    const at = Date.now();
+    if (at - pointerDrag.lastWaypoint > 150 && pointerDrag.path.length < 40) {
+      pointerDrag.lastWaypoint = at;
+      pointerDrag.path.push({
+        x: Math.round(event.clientX),
+        y: Math.round(event.clientY),
+        t: at - pointerDrag.at,
+      });
+    }
+  }
+
+  function onPointerUp(event) {
+    const drag = pointerDrag;
+    pointerDrag = null;
+    if (!drag || !armed || !event.isTrusted || nativeDrag) return;
+    if (drag.dist < DRAG_MIN_PX || drag.scrolled) return; // click / scrollbar
+    const upRaw = event.composedPath ? event.composedPath()[0] : event.target;
+    const from = interactiveTarget(drag.downTarget);
+    const to = interactiveTarget(upRaw);
+    if (from === to && drag.dist < 40) return; // wiggle on one element
+    // Text selection also looks like down-move-up; require a drag-shaped end.
+    if (!isDragCandidate(from) && !isDragCandidate(to)) return;
+    suppressClickUntil = Date.now() + 150;
+    send({
+      type: "customStep",
+      name: "hve-drag",
+      parameters: {
+        kind: "pointer",
+        from: HveSelectors.selectorsFor(from),
+        to: HveSelectors.selectorsFor(to),
+        path: drag.path,
+      },
+    });
+  }
+
+  function onDragStart(event) {
+    if (!armed || !event.isTrusted) return;
+    const raw = event.composedPath ? event.composedPath()[0] : event.target;
+    nativeDrag = { from: HveSelectors.selectorsFor(interactiveTarget(raw)) };
+  }
+
+  function onDrop(event) {
+    if (!armed || !event.isTrusted || !nativeDrag) return;
+    const raw = event.composedPath ? event.composedPath()[0] : event.target;
+    suppressClickUntil = Date.now() + 150;
+    send({
+      type: "customStep",
+      name: "hve-drag",
+      parameters: {
+        kind: "html5",
+        from: nativeDrag.from,
+        to: HveSelectors.selectorsFor(interactiveTarget(raw)),
+      },
+    });
+  }
+
+  function onDragEnd() {
+    nativeDrag = null;
   }
 
   function onKeydown(event) {
@@ -203,6 +371,8 @@
 
   function onScroll(event) {
     if (!armed) return;
+    lastScrollEventAt = Date.now();
+    if (pointerDrag) pointerDrag.scrolled = true; // scrollbar drag, not a DnD
     const target = event.target;
     const isPage = target === document || target === document.documentElement
       || target === document.body;
@@ -237,6 +407,7 @@
   function arm(options) {
     startEpoch = options.startEpoch;
     maskTyped = Boolean(options.maskTyped);
+    rhythmOff = Boolean(options.rhythmOff);
     armed = true;
     broadcastFrameIndices();
     clearInterval(frameBroadcast);
@@ -255,6 +426,13 @@
   window.addEventListener("change", onInput, true);
   window.addEventListener("keydown", onKeydown, true);
   window.addEventListener("scroll", onScroll, true);
+  window.addEventListener("wheel", onWheel, { capture: true, passive: true });
+  window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+  window.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
+  window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("dragstart", onDragStart, true);
+  window.addEventListener("drop", onDrop, true);
+  window.addEventListener("dragend", onDragEnd, true);
   window.addEventListener("mouseover", onHoverTrack, { capture: true, passive: true });
   window.addEventListener("blur", () => flushChange(), true);
   window.addEventListener("beforeunload", () => flushChange());
@@ -272,6 +450,9 @@
       sendResponse({ ok: true, pending });
     } else if (message.kind === "hve-mask") {
       maskTyped = Boolean(message.maskTyped);
+      sendResponse({ ok: true });
+    } else if (message.kind === "hve-rhythm") {
+      rhythmOff = Boolean(message.rhythmOff);
       sendResponse({ ok: true });
     } else if (message.kind === "hve-hover") {
       const target = interactiveTarget(lastHover);
