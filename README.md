@@ -73,21 +73,55 @@ can read these files; anything hve-aware paces with them.
 ## Testing
 
 Open `test/harness.html` (over `file://` is fine for the self-test; serve it locally to record
-against it), run the **selector self-test**, then record the numbered actions and validate the
-export with `replay_flow.py plan` — the password field must export with an empty value, the
-double-click must appear once, and the panel scroll must target the panel, not the page.
+against it), run the **selector self-test** (now covering the vendored engines, finder
+uniqueness, and shadow-DOM pierce selectors), then record the numbered actions and validate the
+export with `replay_flow.py plan` — the password field and the `data-hve-mask` region must
+export empty values, the double-click must appear once, the panel scroll must target the panel,
+and a long page scroll should show waypoint steps before the settled endpoint.
 
-## Known limits (v0.1)
+## The v0.2 engine (research-driven — see `docs/research.md`)
 
-- The selector engine is deliberately simpler than DevTools' — aria-first with CSS/xpath/text
-  fallbacks. The pipeline tolerates this by design: a selector that no longer resolves aborts
-  the take with a named finding rather than guessing.
-- `frame` index paths are computed only through same-origin ancestry; cross-origin frames rely
-  on selectors alone (the replayer's accessibility snapshot pierces frames).
-- SPA route changes without a document navigation are not recorded as `navigate` steps.
-- Shadow-DOM targets fall back to a `pierce/` CSS guess.
-- Drag, file upload, and hover-only interactions are not captured (the pipeline does not replay
-  them either).
+The selector and capture design was rebuilt against a survey of Chromium's own DevTools
+Recorder source, the `@puppeteer/replay` schema, and the recorder-extension ecosystem:
+
+- **Accessible names/roles** come from the vendored
+  [`dom-accessibility-api`](https://github.com/eps1lon/dom-accessibility-api) (MIT) — the
+  spec-compliant accname engine behind Testing Library. (Chromium computes this half through
+  browser-internal bindings no extension can call; this is the correct substitute.)
+- **CSS selectors** come from the vendored [`@medv/finder`](https://github.com/antonmedv/finder)
+  (MIT) — optimal, guaranteed-unique-per-page, configured with Chromium's exact attribute
+  priority (`data-testid`, `data-test`, `data-qa`, `data-cy`, `data-test-id`, `data-qa-id`,
+  `data-testing`) and stable-class filtering.
+- **Selector order** mirrors Chromium's SelectorComputer verbatim: aria, css, xpath, pierce,
+  text — with uniqueness checks Chromium itself skips.
+- **SPA route changes** are recorded the way the upstream schema intends: a `navigation`
+  asserted event attached to the step that triggered it (a standalone `navigate` step only when
+  nothing recent triggered it).
+- **Cross-origin `frame` paths**: each parent frame assigns document-order indices to its child
+  frames by `postMessage`, so iframe steps carry index paths even across origins.
+- **Scroll journeys** emit waypoints (~0.9 s apart) plus the settled endpoint, so replay can
+  retrace long scrolls instead of easing straight to the end.
+- **Hover on demand**: `Alt+Shift+H` records a hover on the element under the pointer (even
+  DevTools records no automatic hovers — deliberate ones beat noise). `Alt+Shift+M` arms an
+  auto-numbered marker.
+- **Masking**: password fields always export empty; anything inside a `data-hve-mask` region
+  exports empty; a popup toggle masks *all* typed text. `hve.typingMs` records how long a value
+  took to type, so replay can match your typing duration.
+- **Step editor**: the popup lists every captured step — delete background clicks or missteps
+  before downloading.
+
+The vendored bundle (`vendor/hve-vendor.js`, ~16 kB) is committed; users load unpacked with no
+toolchain. `npm run vendor` (esbuild) rebuilds it; `bash package.sh` produces the
+store-uploadable zip.
+
+## Known limits (v0.2)
+
+- Wheel-zoom, pinch, drag, and file-upload gestures are not captured — the Puppeteer Replay
+  schema has no step for them and the replay pipeline could not perform them faithfully anyway.
+- Keystroke-level rhythm inside a field is summarized as `hve.typingMs`, not per-key times.
+- One tab per recording session.
+- Unpacked/temporary installs only until store signing lands (Firefox drops temporary add-ons
+  on restart); `package.sh` already builds the uploadable artifact.
 
 ## License
 

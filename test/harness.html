@@ -49,6 +49,16 @@
   </section>
 
   <section>
+    <h2>5 — Shadow DOM</h2>
+    <div id="shadow-host"></div>
+  </section>
+
+  <section data-hve-mask>
+    <h2>6 — Masked region (values must export empty)</h2>
+    <label>Anything typed here is masked <input id="masked-field" placeholder="type freely"></label>
+  </section>
+
+  <section>
     <h2>Event log</h2>
     <div id="log"></div>
   </section>
@@ -59,12 +69,19 @@
     <div id="results"></div>
   </section>
 
+  <script src="../vendor/hve-vendor.js"></script>
   <script src="../selectors.js"></script>
   <script>
     function log(line) {
       document.getElementById("log").textContent += line + "\n";
     }
     window.addEventListener("message", (e) => log("iframe: " + e.data));
+
+    const host = document.getElementById("shadow-host");
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = '<button aria-label="Shadow action">Shadow action</button>';
+    shadow.querySelector("button")
+      .addEventListener("click", () => log("clicked: Shadow action"));
 
     document.getElementById("selftest").addEventListener("click", () => {
       const out = [];
@@ -101,6 +118,27 @@
       assert("every group is a non-empty array of strings",
         groups.every((g) => Array.isArray(g) && g.length && typeof g[0] === "string"),
         JSON.stringify(groups));
+
+      assert("the vendored engines are loaded",
+        typeof HveVendor !== "undefined"
+          && typeof HveVendor.computeAccessibleName === "function"
+          && typeof HveVendor.finder === "function",
+        String(typeof HveVendor));
+
+      const cssUnique = HveSelectors.cssSelector(sales);
+      assert("finder css resolves uniquely",
+        cssUnique && document.querySelectorAll(cssUnique).length === 1,
+        String(cssUnique));
+
+      const shadowBtn = document.getElementById("shadow-host")
+        .shadowRoot.querySelector("button");
+      const shadowGroups = HveSelectors.selectorsFor(shadowBtn);
+      assert("shadow target earns a pierce/ selector",
+        shadowGroups.some((g) => g[0].startsWith("pierce/")),
+        JSON.stringify(shadowGroups));
+      assert("shadow target keeps its aria selector",
+        shadowGroups.some((g) => g[0] === "aria/Shadow action"),
+        JSON.stringify(shadowGroups));
 
       document.getElementById("results").innerHTML = out.join("");
     });

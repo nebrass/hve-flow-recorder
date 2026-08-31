@@ -12,6 +12,36 @@ function send(message) {
   });
 }
 
+function renderSteps(steps) {
+  el("stepsSummary").textContent = `Steps (${steps.length}) — delete any before download`;
+  const list = el("stepsList");
+  list.textContent = "";
+  for (const step of steps) {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.className = "label";
+    label.textContent = `${(step.t / 1000).toFixed(1)}s ${step.type}`
+      + (step.label ? ` — ${step.label}` : "")
+      + (step.note ? ` (${step.note})` : "");
+    item.appendChild(label);
+    if (step.marker) {
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.textContent = `#${step.marker}`;
+      item.appendChild(mark);
+    }
+    const remove = document.createElement("button");
+    remove.textContent = "×";
+    remove.title = "Delete this step";
+    remove.addEventListener("click", async () => {
+      await send({ kind: "hve-delete", index: step.index });
+      await refresh();
+    });
+    item.appendChild(remove);
+    list.appendChild(item);
+  }
+}
+
 async function refresh() {
   const state = (await send({ kind: "hve-state" })) || { recording: false, stepCount: 0 };
   el("dot").classList.toggle("rec", state.recording);
@@ -22,7 +52,16 @@ async function refresh() {
   el("stop").hidden = !state.recording;
   el("annotate").hidden = !state.recording;
   el("save").hidden = state.stepCount === 0;
+  el("stepsBox").hidden = state.stepCount === 0;
+  if (state.stepCount > 0) {
+    const listing = await send({ kind: "hve-steps" });
+    if (listing && listing.steps) renderSteps(listing.steps);
+  }
 }
+
+el("mask").addEventListener("change", async (event) => {
+  await send({ kind: "hve-set-mask", maskTyped: event.target.checked });
+});
 
 el("start").addEventListener("click", async () => {
   const [tab] = await ext.tabs.query({ active: true, currentWindow: true });

@@ -23,6 +23,18 @@
       <input id="note" placeholder="e.g. open the region tile" spellcheck="false">
     </label>
     <button id="attach">Attach to next action</button>
+    <label class="check"><input type="checkbox" id="mask">
+      Mask all typed text (values export empty)</label>
+    <p class="hint">Shortcuts: <code>Alt+Shift+H</code> records a hover on the
+      element under the pointer; <code>Alt+Shift+M</code> arms an
+      auto-numbered marker.</p>
+  </section>
+
+  <section id="stepsBox" hidden>
+    <details>
+      <summary id="stepsSummary">Steps</summary>
+      <ol id="stepsList"></ol>
+    </details>
   </section>
 
   <section id="save" hidden>
