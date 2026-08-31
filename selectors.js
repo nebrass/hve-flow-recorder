@@ -1,10 +1,20 @@
-// Selector generation, aria-first — mirroring the preference order the
-// DevTools Recorder exports use (aria → css → xpath → text, pierce for
-// shadow DOM), so downstream replay tooling resolves our exports the same
-// way it resolves native ones. Everything returns null rather than a bad
-// selector; the caller keeps whichever forms exist.
+// Selector generation. v0.2 rides two vendored engines (see docs/research.md):
+// dom-accessibility-api computes spec-true accessible names (the half of the
+// DevTools Recorder engine that lives behind browser-internal bindings and
+// cannot be ported), and @medv/finder generates optimal unique CSS selectors.
+// Order and attribute priority mirror Chromium's SelectorComputer verbatim:
+// aria, css, xpath, pierce, text; data-testid … data-testing. Unlike upstream
+// we uniqueness-check the aria form before shipping it.
 
 const HveSelectors = (() => {
+  const vendor = globalThis.HveVendor || {};
+
+  // Chromium SelectorComputer's CSS attribute priority, verbatim.
+  const PRIORITY_ATTRS = [
+    "data-testid", "data-test", "data-qa", "data-cy",
+    "data-test-id", "data-qa-id", "data-testing",
+  ];
+
   const INTERACTIVE = [
     "a[href]", "button", "input", "select", "textarea", "summary",
     "[role]", "[aria-label]", "[aria-labelledby]", "[tabindex]", "[onclick]",
@@ -17,70 +27,49 @@ const HveSelectors = (() => {
     h1: "heading", h2: "heading", h3: "heading",
   }));
 
-  const INPUT_ROLES = new Map(Object.entries({
-    button: "button", submit: "button", reset: "button",
-    checkbox: "checkbox", radio: "radio", range: "slider",
-    search: "searchbox", email: "textbox", text: "textbox",
-    tel: "textbox", url: "textbox", password: "textbox", number: "spinbutton",
-  }));
-
   function collapse(text) {
     return (text || "").replace(/\s+/g, " ").trim();
   }
 
-  function roleOf(el) {
-    const explicit = collapse(el.getAttribute && el.getAttribute("role"));
-    if (explicit) return explicit.split(" ")[0];
-    const tag = el.tagName ? el.tagName.toLowerCase() : "";
-    if (tag === "input") {
-      return INPUT_ROLES.get((el.getAttribute("type") || "text").toLowerCase()) || "textbox";
-    }
-    if (tag === "a" && !el.hasAttribute("href")) return "";
-    return IMPLICIT_ROLES.get(tag) || "";
-  }
-
   function accessibleName(el) {
-    if (!el || !el.getAttribute) return "";
+    if (!el || el.nodeType !== 1) return "";
+    if (typeof vendor.computeAccessibleName === "function") {
+      try {
+        return collapse(vendor.computeAccessibleName(el));
+      } catch { /* fall through to the heuristic */ }
+    }
     const label = collapse(el.getAttribute("aria-label"));
     if (label) return label;
-    const labelledBy = el.getAttribute("aria-labelledby");
-    if (labelledBy) {
-      const parts = labelledBy.split(/\s+/)
-        .map((id) => el.ownerDocument.getElementById(id))
-        .filter(Boolean)
-        .map((node) => collapse(node.textContent));
-      const joined = collapse(parts.join(" "));
-      if (joined) return joined;
-    }
-    if (el.labels && el.labels.length) {
-      const fromLabel = collapse(el.labels[0].textContent);
-      if (fromLabel) return fromLabel;
-    }
-    const alt = collapse(el.getAttribute("alt"));
-    if (alt) return alt;
-    const placeholder = collapse(el.getAttribute("placeholder"));
-    if (placeholder) return placeholder;
-    const title = collapse(el.getAttribute("title"));
-    if (title) return title;
     const text = collapse(el.textContent);
-    if (text && text.length <= 64) return text;
-    return "";
+    return text.length <= 64 ? text : "";
   }
 
-  // Uniqueness among interactive candidates only: computing the accessible
-  // name of every node on a large page per event is too slow, and a click
-  // target that is not interactive-shaped rarely earns an aria selector.
+  function roleOf(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (typeof vendor.getRole === "function") {
+      try {
+        return vendor.getRole(el) || "";
+      } catch { /* fall through */ }
+    }
+    const explicit = collapse(el.getAttribute("role"));
+    if (explicit) return explicit.split(" ")[0];
+    return IMPLICIT_ROLES.get(el.tagName.toLowerCase()) || "";
+  }
+
+  // Uniqueness among interactive candidates only: spec accname per node is
+  // not free, and a click target that is not interactive-shaped rarely earns
+  // an aria selector anyway.
   function ariaSelector(el) {
     const name = accessibleName(el);
-    if (!name) return null;
+    if (!name || name.length > 96) return null;
     const role = roleOf(el);
-    const doc = el.ownerDocument;
     let sameName = 0;
     let sameNameAndRole = 0;
-    for (const candidate of doc.querySelectorAll(INTERACTIVE)) {
-      if (accessibleName(candidate) !== name) continue;
+    const candidates = el.ownerDocument.querySelectorAll(INTERACTIVE);
+    for (let i = 0; i < candidates.length && i < 400; i += 1) {
+      if (accessibleName(candidates[i]) !== name) continue;
       sameName += 1;
-      if (roleOf(candidate) === role) sameNameAndRole += 1;
+      if (roleOf(candidates[i]) === role) sameNameAndRole += 1;
       if (sameName > 3) break;
     }
     if (sameName === 1) return `aria/${name}`;
@@ -88,70 +77,83 @@ const HveSelectors = (() => {
     return null;
   }
 
-  function stableId(el) {
-    const id = el.id;
-    if (!id) return null;
-    // Reject framework-generated ids: digits-heavy, uuid-ish, react-ish.
-    if (/^\d|^:|--|[0-9a-f]{8}-[0-9a-f]{4}/i.test(id)) return null;
-    if ((id.match(/\d/g) || []).length > 2) return null;
-    return id;
-  }
-
-  function stableClasses(el) {
-    return Array.from(el.classList || [])
-      .filter((cls) => /^[A-Za-z][A-Za-z_-]*$/.test(cls) && cls.length < 30)
-      .slice(0, 2);
+  function stableClass(cls) {
+    return /^[A-Za-z][A-Za-z_-]*$/.test(cls) && cls.length < 30;
   }
 
   function cssEscape(value) {
     return (globalThis.CSS && CSS.escape) ? CSS.escape(value) : value;
   }
 
-  function segmentFor(el) {
-    const tag = el.tagName.toLowerCase();
-    const id = stableId(el);
-    if (id) return { text: `#${cssEscape(id)}`, anchored: true };
-    for (const attr of ["data-testid", "data-test", "data-cy", "name"]) {
-      const value = el.getAttribute && el.getAttribute(attr);
+  // Fast path before finder: a priority attribute or a stable unique id is
+  // better than anything a walker can compose.
+  function anchoredSelector(el, scope) {
+    const id = el.id;
+    if (id && !/^\d|^:|--|[0-9a-f]{8}-[0-9a-f]{4}/i.test(id)
+        && (id.match(/\d/g) || []).length <= 2) {
+      const sel = `#${cssEscape(id)}`;
+      try {
+        if (scope.querySelectorAll(sel).length === 1) return sel;
+      } catch { /* fall through */ }
+    }
+    for (const attr of PRIORITY_ATTRS) {
+      const value = el.getAttribute(attr);
       if (value && value.length < 40) {
-        return { text: `${tag}[${attr}="${cssEscape(value)}"]`, anchored: false };
+        const sel = `[${attr}="${cssEscape(value)}"]`;
+        try {
+          if (scope.querySelectorAll(sel).length === 1) return sel;
+        } catch { /* fall through */ }
       }
     }
-    let text = tag + stableClasses(el).map((cls) => `.${cssEscape(cls)}`).join("");
-    const parent = el.parentElement;
-    if (parent) {
-      const siblings = Array.from(parent.children)
-        .filter((child) => child.tagName === el.tagName);
-      if (siblings.length > 1) {
-        text += `:nth-of-type(${siblings.indexOf(el) + 1})`;
-      }
-    }
-    return { text, anchored: false };
+    return null;
   }
 
-  function cssSelector(el) {
-    const root = el.getRootNode();
-    const scope = root.querySelectorAll ? root : el.ownerDocument;
+  function legacyCssPath(el, scope) {
     const segments = [];
     let node = el;
     for (let depth = 0; node && node.tagName && depth < 6; depth += 1) {
-      const segment = segmentFor(node);
-      segments.unshift(segment.text);
+      const tag = node.tagName.toLowerCase();
+      let segment = tag + Array.from(node.classList || [])
+        .filter(stableClass).slice(0, 2)
+        .map((cls) => `.${cssEscape(cls)}`).join("");
+      const parent = node.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children)
+          .filter((child) => child.tagName === node.tagName);
+        if (siblings.length > 1) {
+          segment += `:nth-of-type(${siblings.indexOf(node) + 1})`;
+        }
+      }
+      segments.unshift(segment);
       const candidate = segments.join(" > ");
       try {
         if (scope.querySelectorAll(candidate).length === 1) return candidate;
       } catch {
         return null;
       }
-      if (segment.anchored) break;
       node = node.parentElement;
     }
-    const candidate = segments.join(" > ");
-    try {
-      return scope.querySelectorAll(candidate).length === 1 ? candidate : null;
-    } catch {
-      return null;
+    return null;
+  }
+
+  function cssSelector(el) {
+    const root = el.getRootNode();
+    const inShadow = root instanceof ShadowRoot;
+    const scope = inShadow ? root : el.ownerDocument;
+    const anchored = anchoredSelector(el, scope);
+    if (anchored) return anchored;
+    if (typeof vendor.finder === "function") {
+      try {
+        return vendor.finder(el, {
+          root: inShadow ? root : el.ownerDocument.body,
+          timeoutMs: 300,
+          className: stableClass,
+          attr: (name, value) =>
+            PRIORITY_ATTRS.includes(name) && String(value).length < 40,
+        });
+      } catch { /* finder gave up; use the walker */ }
     }
+    return legacyCssPath(el, scope);
   }
 
   function xpathSelector(el) {
@@ -168,7 +170,7 @@ const HveSelectors = (() => {
       parts.unshift(`${tag}[${index}]`);
       node = node.parentElement;
     }
-    return parts.length ? `xpath///html/${parts.join("/")}`.replace("xpath///", "xpath//") : null;
+    return parts.length ? `xpath//html/${parts.join("/")}` : null;
   }
 
   function textSelector(el) {
@@ -177,17 +179,20 @@ const HveSelectors = (() => {
     return `text/${text}`;
   }
 
+  // Chromium's order: aria, css, xpath, pierce, text. The pierce form carries
+  // the shadow-scoped css when the target lives inside a shadow root.
   function selectorsFor(el) {
     const groups = [];
     const inShadow = el.getRootNode() instanceof ShadowRoot;
     const aria = ariaSelector(el);
     if (aria) groups.push([aria]);
     const css = cssSelector(el);
-    if (css) groups.push([inShadow ? `pierce/${css}` : css]);
+    if (css && !inShadow) groups.push([css]);
     if (!inShadow) {
       const xpath = xpathSelector(el);
       if (xpath) groups.push([xpath]);
     }
+    if (css && inShadow) groups.push([`pierce/${css}`]);
     const text = textSelector(el);
     if (text) groups.push([text]);
     return groups.length ? groups : [["xpath//html"]];

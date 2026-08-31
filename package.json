@@ -1,0 +1,16 @@
+{
+  "name": "hve-flow-recorder",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Dev tooling only — the extension runs buildless; `npm run vendor` re-bundles the committed vendor/hve-vendor.js.",
+  "license": "MIT",
+  "scripts": {
+    "vendor": "esbuild vendor/entry.mjs --bundle --format=iife --minify --banner:js=\"/* Bundled third-party code: dom-accessibility-api (MIT, (c) Sebastian Silbermann) + @medv/finder (MIT, (c) Anton Medvedev). See package.json for versions. */\" --outfile=vendor/hve-vendor.js",
+    "package": "bash package.sh"
+  },
+  "devDependencies": {
+    "@medv/finder": "^4.0.2",
+    "dom-accessibility-api": "^0.7.0",
+    "esbuild": "^0.25.0"
+  }
+}
