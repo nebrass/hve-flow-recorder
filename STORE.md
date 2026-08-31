@@ -3,6 +3,10 @@
 The zip: `bash package.sh` → `web-ext-artifacts/hve-flow-recorder-<version>.zip` (also attached
 to every GitHub release and built by CI on every push). Same file for Chrome, Edge, and AMO.
 
+**Manifest field limits (Chrome rejects the upload otherwise):** `description` ≤ 132
+characters, `name` ≤ 75. Keep the manifest description short; the long marketing copy goes in
+each store's *listing* description field, not the manifest.
+
 ## Dashboards
 
 - **Chrome**: https://chrome.google.com/webstore/devconsole — one-time $5, Google account with

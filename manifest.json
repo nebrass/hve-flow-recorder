@@ -1,29 +1,50 @@
 {
   "manifest_version": 3,
   "name": "HVE Flow Recorder",
-  "version": "0.4.0",
-  "description": "Record a browsing flow with real timing and download it as DevTools-Recorder-compatible JSON (plus hve timing fields) for replay by the hve-video-director capture pipeline.",
-  "permissions": ["storage", "webNavigation", "tabs", "scripting", "alarms"],
-  "host_permissions": ["<all_urls>"],
+  "version": "0.4.1",
+  "description": "Record a browsing flow with real timing and download it as DevTools-Recorder-compatible JSON for replay by hve-video-director.",
+  "permissions": [
+    "storage",
+    "webNavigation",
+    "tabs",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "background.js",
-    "scripts": ["background.js"]
+    "scripts": [
+      "background.js"
+    ]
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["vendor/hve-vendor.js", "shim.js", "selectors.js", "content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "vendor/hve-vendor.js",
+        "shim.js",
+        "selectors.js",
+        "content.js"
+      ],
       "all_frames": true,
       "run_at": "document_idle"
     }
   ],
   "commands": {
     "record-hover": {
-      "suggested_key": { "default": "Alt+Shift+H" },
+      "suggested_key": {
+        "default": "Alt+Shift+H"
+      },
       "description": "Record a hover step on the element currently under the pointer"
     },
     "add-marker": {
-      "suggested_key": { "default": "Alt+Shift+M" },
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
       "description": "Attach an auto-numbered marker to the next recorded action"
     }
   },
